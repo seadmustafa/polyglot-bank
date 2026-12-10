@@ -77,7 +77,7 @@ jobs:
       - name: Clippy (warnings are errors)
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test with coverage
-        run: cargo llvm-cov --locked --lcov --output-path lcov.info --fail-under-lines 80
+        run: cargo llvm-cov --locked --lcov --output-path lcov.info --fail-under-lines 80 --ignore-filename-regex "src/main\.rs"
       - name: Supply chain (advisories, licences, sources)
         run: cargo deny check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

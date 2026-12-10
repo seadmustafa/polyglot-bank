@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Build from the repository root: docker build -f services/payment-service/Dockerfile .
-FROM gradle:9.9.4-jdk25 AS build
+FROM gradle:9.9.4-jdk25-noble AS build
 WORKDIR /workspace
 COPY --chown=gradle:gradle . .
 RUN gradle :services:payment-service:bootJar -x test --no-daemon --no-configuration-cache \
