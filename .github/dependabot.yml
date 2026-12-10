@@ -14,6 +14,11 @@ updates:
     groups:
       spring: { patterns: ["org.springframework*", "io.spring*"] }
       kotlin: { patterns: ["org.jetbrains.kotlin*"] }
+    ignore:
+      # CodeQL's Kotlin extractor lags new compiler releases (it rejects 2.5.0 today).
+      # Lift this once CodeQL supports the next Kotlin minor.
+      - dependency-name: "org.jetbrains.kotlin*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: gomod
     directories: [/services/edge-gateway, /services/notification-service]
@@ -36,6 +41,10 @@ updates:
     cooldown: { default-days: 7 } # let new releases age before adopting them
     groups:
       dev-dependencies: { dependency-type: development }
+    ignore:
+      # typescript-eslint supports TypeScript below 6.1; TypeScript 7 breaks linting.
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
 
   - package-ecosystem: docker
     directories:
@@ -49,6 +58,10 @@ updates:
       - /apps/web-app
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    ignore:
+      # Production images track Node LTS (even majors) only.
+      - dependency-name: node
+        versions: [">=25, <26", ">=27, <28", ">=29, <30"]
 
   - package-ecosystem: docker-compose
     directory: /platform/compose
