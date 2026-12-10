@@ -1,0 +1,7 @@
+extends:
+  - spectral:oas
+  - "@stoplight/spectral-owasp-ruleset"
+rules:
+  # The browser reaches the API same-origin through the gateway; CORS is deliberately not enabled,
+  # so no Access-Control-Allow-Origin header is (or should be) sent.
+  owasp:api8:2023-define-cors-origin: off

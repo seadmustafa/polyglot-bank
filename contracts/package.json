@@ -1,0 +1,17 @@
+{
+  "name": "@polyglot-bank/contracts",
+  "private": true,
+  "version": "1.0.0",
+  "license": "MIT",
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "lint:openapi": "spectral lint openapi/*.yaml --ruleset openapi/.spectral.yaml --fail-severity warn",
+    "lint:proto": "buf lint proto && buf format proto --diff --exit-code",
+    "lint": "pnpm lint:openapi && pnpm lint:proto"
+  },
+  "devDependencies": {
+    "@bufbuild/buf": "^1.76.0",
+    "@stoplight/spectral-cli": "^6.17.1",
+    "@stoplight/spectral-owasp-ruleset": "^2.0.1"
+  }
+}

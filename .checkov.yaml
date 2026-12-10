@@ -1,0 +1,7 @@
+# Checkov policy for this repository. Every skip states why.
+skip-check:
+  # Distroless and scratch images have no shell, so a Dockerfile HEALTHCHECK cannot run;
+  # liveness and readiness are probed over HTTP by Compose and Kubernetes instead.
+  - CKV_DOCKER_2
+quiet: true
+compact: true

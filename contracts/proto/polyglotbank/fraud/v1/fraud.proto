@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package polyglotbank.fraud.v1;
+
+option go_package = "github.com/seadmustafa/polyglot-bank/contracts/gen/go/polyglotbank/fraud/v1;fraudv1";
+option java_multiple_files = true;
+option java_package = "io.github.seadmustafa.polyglotbank.fraud.v1";
+
+// FraudService scores a transfer synchronously, inside the transfer saga.
+// Callers must set a deadline (the payment service uses 50 ms) and treat
+// DEADLINE_EXCEEDED or UNAVAILABLE as "scorer down", applying the fallback policy.
+service FraudService {
+  // ScoreTransfer returns a decision for one transfer. It is idempotent per transfer_id:
+  // a repeated call returns the first decision instead of scoring again.
+  rpc ScoreTransfer(ScoreTransferRequest) returns (ScoreTransferResponse);
+}
+
+// Money as an exact decimal string, never a float.
+message Money {
+  // Decimal amount with up to 4 fractional digits, for example "125.5000".
+  string amount = 1;
+  // ISO 4217 code: "TRY" or "EUR".
+  string currency = 2;
+}
+
+// ScoreTransferRequest carries everything the scorer needs; it never contains personal data.
+message ScoreTransferRequest {
+  // Transfer id (UUID); also the idempotency key for scoring.
+  string transfer_id = 1;
+  // Customer id (UUID) of the sender.
+  string customer_id = 2;
+  // Source account id (UUID).
+  string source_account_id = 3;
+  // Destination IBAN, used for new-payee and mule-account rules.
+  string destination_iban = 4;
+  // Amount to send.
+  Money amount = 5;
+  // RFC 3339 time the customer submitted the transfer.
+  string submitted_at = 6;
+  // Opaque device fingerprint hash from the gateway; never raw device data.
+  string device_hash = 7;
+}
+
+// Decision is the scorer's verdict.
+enum Decision {
+  // Never sent; protects against an unset field being read as APPROVE.
+  DECISION_UNSPECIFIED = 0;
+  // Continue the saga.
+  DECISION_APPROVE = 1;
+  // Hold for an analyst.
+  DECISION_REVIEW = 2;
+  // Stop the transfer.
+  DECISION_DECLINE = 3;
+}
+
+// ScoreTransferResponse is the verdict plus the evidence an analyst needs.
+message ScoreTransferResponse {
+  // Echo of the request's transfer id.
+  string transfer_id = 1;
+  // The verdict.
+  Decision decision = 2;
+  // Risk score between 0 and 1.
+  double score = 3;
+  // Machine-readable reasons, for example "VELOCITY_1H" or "NEW_PAYEE_HIGH_AMOUNT".
+  repeated string reason_codes = 4;
+  // Version of the ML model that contributed to the score.
+  string model_version = 5;
+  // Version of the rule set that was applied.
+  string rules_version = 6;
+}

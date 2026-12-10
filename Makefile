@@ -1,0 +1,55 @@
+# Polyglot Bank developer entry points. Run `make help` for the list.
+COMPOSE := docker compose --env-file .env -f platform/compose/compose.yaml
+
+.DEFAULT_GOAL := help
+.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm lint-contracts scan
+
+help: ## Show this help
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
+
+env: ## Create .env with random secrets (once)
+	./scripts/generate-env.sh
+
+up: ## Start the infrastructure (Postgres, Kafka, Keycloak, Vault, observability)
+	$(COMPOSE) up -d --wait postgres valkey kafka schema-registry kafka-connect keycloak vault otel-lgtm mailpit
+	$(MAKE) init
+
+up-all: ## Start the infrastructure and every service
+	$(COMPOSE) --profile apps up -d --build --wait
+	$(MAKE) init
+
+init: ## Create Kafka topics and the Vault transit key (idempotent)
+	$(COMPOSE) run --rm kafka-init
+	$(COMPOSE) run --rm vault-init
+
+down: ## Stop everything, keep data
+	$(COMPOSE) --profile apps down
+
+clean: ## Stop everything and delete all data volumes
+	$(COMPOSE) --profile apps down -v
+
+test: test-go test-rust test-python test-web test-jvm ## Run every service's tests
+
+test-go:
+	cd services/edge-gateway && go test -race ./...
+	cd services/notification-service && go test -race ./...
+
+test-rust:
+	cd services/fraud-service && cargo test --locked
+
+test-python:
+	cd services/insights-service && uv run pytest
+
+test-web:
+	cd apps/web-app && pnpm install --frozen-lockfile && pnpm test
+
+test-jvm:
+	gradle build
+
+lint-contracts: ## Lint OpenAPI, Protobuf and Avro contracts
+	cd contracts && pnpm install --frozen-lockfile && pnpm lint
+	uvx --with fastavro python contracts/avro/tools/validate.py
+
+scan: ## Local security scans (needs trivy and semgrep installed)
+	trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL .
+	semgrep scan --config p/default --config p/owasp-top-ten --error
