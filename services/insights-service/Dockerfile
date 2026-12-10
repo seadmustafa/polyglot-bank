@@ -10,7 +10,11 @@ RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.13-slim-trixie
 # The runtime needs neither pip nor setuptools; removing them shrinks the attack surface.
-RUN python -m pip uninstall --yes --root-user-action=ignore pip setuptools \
+# Apply Debian security fixes published after the base image was built.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall --yes --root-user-action=ignore pip setuptools \
     && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
 COPY --from=build --chown=app:app /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \

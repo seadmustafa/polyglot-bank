@@ -1,9 +1,15 @@
 # syntax=docker/dockerfile:1
 # Build from the repository root: docker build -f services/payment-service/Dockerfile .
-FROM gradle:9.9.4-jdk25-noble AS build
+FROM eclipse-temurin:25-jdk-noble AS build
+ARG GRADLE_VERSION=9.9.4
+# Verified download: BuildKit checks the published SHA-256 before the layer is used.
+ADD --checksum=sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b \
+    https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip /tmp/gradle.zip
+WORKDIR /opt
+RUN jar xf /tmp/gradle.zip && rm /tmp/gradle.zip
 WORKDIR /workspace
-COPY --chown=gradle:gradle . .
-RUN gradle :services:payment-service:bootJar -x test --no-daemon --no-configuration-cache \
+COPY . .
+RUN sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:payment-service:bootJar -x test --no-daemon --no-configuration-cache \
     && java -Djarmode=tools -jar services/payment-service/build/libs/app.jar extract --layers --launcher --destination /out
 
 FROM eclipse-temurin:25-jre-noble
