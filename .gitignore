@@ -1,0 +1,31 @@
+# Secrets
+.env
+*.pem
+*.key
+
+# Build output
+build/
+target/
+dist/
+coverage/
+coverage.out
+coverage.xml
+.coverage
+lcov.info
+*.tsbuildinfo
+
+# Dependencies and tool caches
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.gradle/
+.kotlin/
+
+# Editors and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store

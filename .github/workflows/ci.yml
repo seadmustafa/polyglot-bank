@@ -1,0 +1,280 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: "25"
+  GRADLE_VERSION: "9.9.4"
+  NODE_VERSION: "24"
+  PNPM_VERSION: "10.28.0"
+
+jobs:
+  go:
+    name: Go (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [edge-gateway, notification-service]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: services/${{ matrix.service }}/go.mod
+      - name: Format
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: Vet
+        run: go vet ./...
+      - name: Test with race detector and coverage
+        run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
+      - name: Lint
+        uses: golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893 # v9.3.0
+        with:
+          version: latest
+          working-directory: services/${{ matrix.service }}
+      - name: Security scan (gosec)
+        run: go run github.com/securego/gosec/v2/cmd/gosec@latest -quiet ./...
+      - name: Known vulnerabilities (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-go-${{ matrix.service }}
+          path: services/${{ matrix.service }}/coverage.out
+          retention-days: 3
+
+  rust:
+    name: Rust (fraud-service)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/fraud-service
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt,llvm-tools-preview && rustup default stable
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-llvm-cov,cargo-deny
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test with coverage
+        run: cargo llvm-cov --locked --lcov --output-path lcov.info --fail-under-lines 80
+      - name: Supply chain (advisories, licences, sources)
+        run: cargo deny check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-rust
+          path: services/fraud-service/lcov.info
+          retention-days: 3
+
+  python:
+    name: Python (insights-service)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/insights-service
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install
+        run: uv sync --locked
+      - name: Format
+        run: uv run ruff format --check .
+      - name: Lint
+        run: uv run ruff check .
+      - name: Types
+        run: uv run mypy
+      - name: Security scan (bandit)
+        run: uv run bandit -c pyproject.toml -r src
+      - name: Test with coverage
+        run: uv run pytest
+      - name: Known vulnerabilities (pip-audit)
+        run: uv run pip-audit --skip-editable
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-python
+          path: services/insights-service/coverage.xml
+          retention-days: 3
+
+  web:
+    name: TypeScript (web-app)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web-app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: apps/web-app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test:coverage
+      - run: pnpm build
+      - name: Known vulnerabilities
+        run: pnpm audit --prod --audit-level high
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-web
+          path: apps/web-app/coverage/lcov.info
+          retention-days: 3
+
+  jvm:
+    name: JVM (Java and Kotlin services)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: gradle/actions/setup-gradle@45ef3475982387c16ac1c8c5cf827f9529401e2f # v6.5.0
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+      - name: Build, test and coverage
+        run: gradle build --stacktrace
+      - name: Keep test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jvm-test-reports
+          path: services/*/build/reports/tests/
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-jvm
+          # Sonar needs the compiled classes beside the JaCoCo reports.
+          path: |
+            services/*/build/reports/jacoco/test/jacocoTestReport.xml
+            services/*/build/classes/
+          retention-days: 3
+
+  contracts:
+    name: Contracts (OpenAPI, Protobuf, Avro)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: contracts/pnpm-lock.yaml
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: pnpm install --frozen-lockfile
+      - name: OpenAPI (Spectral + OWASP API Top 10 rules)
+        run: pnpm lint:openapi
+      - name: Protobuf (buf lint and format)
+        run: pnpm lint:proto
+      - name: Avro schemas are valid
+        run: uvx --with fastavro python avro/tools/validate.py
+      - name: Avro schemas match their generator
+        run: |
+          python3 avro/tools/generate.py
+          git diff --exit-code -- avro
+
+  compose:
+    name: Local platform boots
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Generate secrets
+        run: ./scripts/generate-env.sh
+      - name: Start infrastructure and wait for health checks
+        run: |
+          docker compose --env-file .env -f platform/compose/compose.yaml up -d --wait --wait-timeout 600 \
+            postgres valkey kafka schema-registry kafka-connect keycloak vault otel-lgtm mailpit
+      - name: Create topics and Vault transit key
+        run: |
+          docker compose --env-file .env -f platform/compose/compose.yaml run --rm kafka-init
+          docker compose --env-file .env -f platform/compose/compose.yaml run --rm vault-init
+      - name: Keycloak realm is imported
+        run: curl -fsS http://localhost:8180/realms/polyglot-bank/.well-known/openid-configuration | grep -q '"issuer"'
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --env-file .env -f platform/compose/compose.yaml logs --no-color --tail 200
+      - name: Tear down
+        if: always()
+        run: docker compose --env-file .env -f platform/compose/compose.yaml down -v
+
+  sonar:
+    name: SonarQube Cloud
+    needs: [go, rust, python, web, jvm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Sonar needs history to tell new code from old
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-go-*
+          path: .
+      - name: Place coverage reports where sonar-project.properties expects them
+        run: |
+          for svc in edge-gateway notification-service; do
+            mv "coverage-go-$svc/coverage.out" "services/$svc/coverage.out"
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-rust
+          path: services/fraud-service
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-python
+          path: services/insights-service
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-web
+          path: apps/web-app/coverage
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-jvm
+          path: services
+      - name: Scan and enforce the quality gate
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: -Dsonar.qualitygate.wait=true
+      - name: Explain skipped scan
+        if: env.SONAR_TOKEN == ''
+        run: echo "::notice::SONAR_TOKEN is not set; add it as a repository secret to enable SonarQube Cloud."

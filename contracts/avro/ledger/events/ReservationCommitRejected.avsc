@@ -1,0 +1,79 @@
+{
+  "type": "record",
+  "name": "ReservationCommitRejected",
+  "namespace": "io.github.seadmustafa.polyglotbank.events.ledger.events",
+  "doc": "Settlement refused; the saga must compensate.",
+  "fields": [
+    {
+      "name": "metadata",
+      "type": {
+        "type": "record",
+        "name": "EventMetadata",
+        "namespace": "io.github.seadmustafa.polyglotbank.events.common",
+        "doc": "Envelope fields carried by every message.",
+        "fields": [
+          {
+            "name": "messageId",
+            "type": {
+              "type": "string",
+              "logicalType": "uuid"
+            },
+            "doc": "Unique per message; consumers dedupe on it (inbox pattern)."
+          },
+          {
+            "name": "correlationId",
+            "type": {
+              "type": "string",
+              "logicalType": "uuid"
+            },
+            "doc": "The transfer or customer id the message belongs to."
+          },
+          {
+            "name": "causationId",
+            "type": [
+              "null",
+              {
+                "type": "string",
+                "logicalType": "uuid"
+              }
+            ],
+            "default": null,
+            "doc": "messageId of the message that caused this one."
+          },
+          {
+            "name": "occurredAt",
+            "type": {
+              "type": "long",
+              "logicalType": "timestamp-micros"
+            }
+          },
+          {
+            "name": "producer",
+            "type": "string",
+            "doc": "Service that wrote the message."
+          }
+        ]
+      }
+    },
+    {
+      "name": "transferId",
+      "type": {
+        "type": "string",
+        "logicalType": "uuid"
+      }
+    },
+    {
+      "name": "reason",
+      "type": {
+        "type": "enum",
+        "name": "CommitRejectionReason",
+        "symbols": [
+          "DESTINATION_NOT_FOUND",
+          "DESTINATION_FROZEN",
+          "DESTINATION_CLOSED",
+          "CURRENCY_MISMATCH"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "type": "record",
+  "name": "ReserveFunds",
+  "namespace": "io.github.seadmustafa.polyglotbank.events.ledger.commands",
+  "doc": "Place a hold on the source account.",
+  "fields": [
+    {
+      "name": "metadata",
+      "type": {
+        "type": "record",
+        "name": "EventMetadata",
+        "namespace": "io.github.seadmustafa.polyglotbank.events.common",
+        "doc": "Envelope fields carried by every message.",
+        "fields": [
+          {
+            "name": "messageId",
+            "type": {
+              "type": "string",
+              "logicalType": "uuid"
+            },
+            "doc": "Unique per message; consumers dedupe on it (inbox pattern)."
+          },
+          {
+            "name": "correlationId",
+            "type": {
+              "type": "string",
+              "logicalType": "uuid"
+            },
+            "doc": "The transfer or customer id the message belongs to."
+          },
+          {
+            "name": "causationId",
+            "type": [
+              "null",
+              {
+                "type": "string",
+                "logicalType": "uuid"
+              }
+            ],
+            "default": null,
+            "doc": "messageId of the message that caused this one."
+          },
+          {
+            "name": "occurredAt",
+            "type": {
+              "type": "long",
+              "logicalType": "timestamp-micros"
+            }
+          },
+          {
+            "name": "producer",
+            "type": "string",
+            "doc": "Service that wrote the message."
+          }
+        ]
+      }
+    },
+    {
+      "name": "commandId",
+      "type": {
+        "type": "string",
+        "logicalType": "uuid"
+      },
+      "doc": "Stable across retries; the ledger dedupes on it."
+    },
+    {
+      "name": "transferId",
+      "type": {
+        "type": "string",
+        "logicalType": "uuid"
+      }
+    },
+    {
+      "name": "sourceAccountId",
+      "type": {
+        "type": "string",
+        "logicalType": "uuid"
+      }
+    },
+    {
+      "name": "amount",
+      "type": {
+        "type": "record",
+        "name": "Money",
+        "namespace": "io.github.seadmustafa.polyglotbank.events.common",
+        "fields": [
+          {
+            "name": "amount",
+            "type": {
+              "type": "bytes",
+              "logicalType": "decimal",
+              "precision": 19,
+              "scale": 4
+            }
+          },
+          {
+            "name": "currency",
+            "type": {
+              "type": "enum",
+              "name": "Currency",
+              "namespace": "io.github.seadmustafa.polyglotbank.events.common",
+              "symbols": [
+                "TRY",
+                "EUR"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+:root {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #1a1a1a;
+  background: #f6f7f9;
+}
+.page { max-width: 48rem; margin: 0 auto; padding: 2rem 1rem; }
+.card { background: #fff; border: 1px solid #dde1e6; border-radius: 8px; padding: 1rem 1.25rem; margin-top: 1rem; }
+.tag { font-size: 0.8rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: #eef1f5; }
+[data-state='up'] { color: #0a7d32; }
+[data-state='down'] { color: #b42318; }
+@media (prefers-color-scheme: dark) {
+  :root { color: #eceff3; background: #15171a; }
+  .card { background: #1d2024; border-color: #33373d; }
+  .tag { background: #2a2e34; }
+}

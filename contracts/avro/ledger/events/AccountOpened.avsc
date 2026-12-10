@@ -1,0 +1,88 @@
+{
+  "type": "record",
+  "name": "AccountOpened",
+  "namespace": "io.github.seadmustafa.polyglotbank.events.ledger.events",
+  "doc": "A current account was opened.",
+  "fields": [
+    {
+      "name": "metadata",
+      "type": {
+        "type": "record",
+        "name": "EventMetadata",
+        "namespace": "io.github.seadmustafa.polyglotbank.events.common",
+        "doc": "Envelope fields carried by every message.",
+        "fields": [
+          {
+            "name": "messageId",
+            "type": {
+              "type": "string",
+              "logicalType": "uuid"
+            },
+            "doc": "Unique per message; consumers dedupe on it (inbox pattern)."
+          },
+          {
+            "name": "correlationId",
+            "type": {
+              "type": "string",
+              "logicalType": "uuid"
+            },
+            "doc": "The transfer or customer id the message belongs to."
+          },
+          {
+            "name": "causationId",
+            "type": [
+              "null",
+              {
+                "type": "string",
+                "logicalType": "uuid"
+              }
+            ],
+            "default": null,
+            "doc": "messageId of the message that caused this one."
+          },
+          {
+            "name": "occurredAt",
+            "type": {
+              "type": "long",
+              "logicalType": "timestamp-micros"
+            }
+          },
+          {
+            "name": "producer",
+            "type": "string",
+            "doc": "Service that wrote the message."
+          }
+        ]
+      }
+    },
+    {
+      "name": "accountId",
+      "type": {
+        "type": "string",
+        "logicalType": "uuid"
+      }
+    },
+    {
+      "name": "customerId",
+      "type": {
+        "type": "string",
+        "logicalType": "uuid"
+      }
+    },
+    {
+      "name": "iban",
+      "type": "string"
+    },
+    {
+      "name": "currency",
+      "type": {
+        "type": "enum",
+        "name": "AccountCurrency",
+        "symbols": [
+          "TRY",
+          "EUR"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+# Context for the JVM images, which build from the repository root.
+.git
+.github
+.env
+**/node_modules
+**/build
+**/target
+**/.venv
+**/dist
+**/coverage
+**/.gradle
+apps
+contracts/node_modules
+docs
