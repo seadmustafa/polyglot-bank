@@ -110,7 +110,7 @@ services:
 
   schema-registry:
     <<: *restart
-    image: confluentinc/cp-schema-registry:8.4.0
+    image: confluentinc/cp-schema-registry:8.4.1
     depends_on:
       kafka: { condition: service_healthy }
     environment:
