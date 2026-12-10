@@ -74,7 +74,7 @@ services:
   # ---------- messaging ----------
   kafka:
     <<: *restart
-    image: apache/kafka:4.3.2
+    image: apache/kafka:4.4.0
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -98,7 +98,7 @@ services:
       retries: 20
 
   kafka-init:
-    image: apache/kafka:4.3.2
+    image: apache/kafka:4.4.0
     depends_on:
       kafka: { condition: service_healthy }
     entrypoint: ["/bin/bash", "/scripts/create-topics.sh"]
