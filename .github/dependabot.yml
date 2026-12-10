@@ -3,12 +3,14 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let new releases age before adopting them
     groups:
       actions: { patterns: ["*"] }
 
   - package-ecosystem: gradle
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let new releases age before adopting them
     groups:
       spring: { patterns: ["org.springframework*", "io.spring*"] }
       kotlin: { patterns: ["org.jetbrains.kotlin*"] }
@@ -16,18 +18,22 @@ updates:
   - package-ecosystem: gomod
     directories: [/services/edge-gateway, /services/notification-service]
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let new releases age before adopting them
 
   - package-ecosystem: cargo
     directory: /services/fraud-service
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let new releases age before adopting them
 
   - package-ecosystem: uv
     directory: /services/insights-service
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let new releases age before adopting them
 
   - package-ecosystem: npm
     directories: [/apps/web-app, /contracts]
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let new releases age before adopting them
     groups:
       dev-dependencies: { dependency-type: development }
 
@@ -42,7 +48,9 @@ updates:
       - /services/customer-service
       - /apps/web-app
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let new releases age before adopting them
 
   - package-ecosystem: docker-compose
     directory: /platform/compose
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let new releases age before adopting them

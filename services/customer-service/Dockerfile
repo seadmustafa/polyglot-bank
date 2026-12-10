@@ -3,6 +3,7 @@
 FROM eclipse-temurin:25-jdk-noble AS build
 ARG GRADLE_VERSION=9.9.4
 # Verified download: BuildKit checks the published SHA-256 before the layer is used.
+# checkov:skip=CKV_DOCKER_4: ADD fetches a remote file and verifies its checksum; COPY cannot.
 ADD --checksum=sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b \
     https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip /tmp/gradle.zip
 WORKDIR /opt
@@ -13,7 +14,11 @@ RUN sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:customer-service:bootJ
     && java -Djarmode=tools -jar services/customer-service/build/libs/app.jar extract --layers --launcher --destination /out
 
 FROM eclipse-temurin:25-jre-noble
-RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
+# Apply Ubuntu security fixes published after the base image was built.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
 WORKDIR /app
 # Layers ordered from least to most frequently changed, for cache reuse.
 COPY --from=build --chown=app:app /out/dependencies/ ./
