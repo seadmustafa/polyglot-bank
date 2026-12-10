@@ -129,6 +129,10 @@ Every pull request runs:
 - **Images:** distroless or non-root, scanned by Trivy, CycloneDX SBOM, and on `main` pushed to
   GHCR with build provenance and a keyless cosign signature.
 
+To turn on the SonarQube Cloud gate in a fork or a copy: sign in at sonarcloud.io with GitHub,
+import the repository (free for public projects), create a token under **My Account → Security**,
+and save it as the `SONAR_TOKEN` repository secret. Without it the job skips the scan and says so.
+
 DAST (OWASP ZAP), Schemathesis fuzzing, k6 performance tests and chaos tests join the pipeline as
 the APIs they exercise are built. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
