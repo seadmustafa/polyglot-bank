@@ -50,6 +50,7 @@ class MeApiIntegrationTest {
             ).param("s", subject)
             .query(String::class.java)
             .list()
+            .filterNotNull()
 
     @Test
     fun `first call registers the customer and writes the outbox in the same transaction`() {

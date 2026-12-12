@@ -77,14 +77,21 @@ const (
 	LoginCookie   = "__Host-pb_login"
 )
 
-func (h *Handlers) sessionCookieName() string { return SessionCookie }
-
-func (h *Handlers) loginCookieName() string { return LoginCookie }
-
-func (h *Handlers) setCookie(w http.ResponseWriter, name, value string, maxAge int, sameSite http.SameSite) {
+// setSessionCookie sets (maxAge 0 = browser session) or clears (maxAge < 0) the session cookie.
+// Strict: it is never sent on cross-site requests.
+func (h *Handlers) setSessionCookie(w http.ResponseWriter, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: name, Value: value, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, Secure: true, SameSite: sameSite,
+		Name: SessionCookie, Value: value, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// setLoginCookie binds an in-flight login to this browser. Lax, so it survives the top-level
+// redirect back from the identity provider.
+func (h *Handlers) setLoginCookie(w http.ResponseWriter, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name: LoginCookie, Value: value, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -103,14 +110,13 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	// Lax so the cookie survives the top-level redirect back from the identity provider.
-	h.setCookie(w, h.loginCookieName(), state, int(loginTTL.Seconds()), http.SameSiteLaxMode)
+	h.setLoginCookie(w, state, int(loginTTL.Seconds()))
 	http.Redirect(w, r, h.provider.AuthCodeURL(state, nonce, verifier), http.StatusFound)
 }
 
 func (h *Handlers) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	h.setCookie(w, h.loginCookieName(), "", -1, http.SameSiteLaxMode)
+	h.setLoginCookie(w, "", -1)
 
 	if q.Get("error") != "" {
 		h.log.InfoContext(r.Context(), "login cancelled or refused by the identity provider", slog.String("error", q.Get("error")))
@@ -118,7 +124,7 @@ func (h *Handlers) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, code := q.Get("state"), q.Get("code")
-	cookie, err := r.Cookie(h.loginCookieName())
+	cookie, err := r.Cookie(LoginCookie)
 	if state == "" || code == "" || err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(state)) != 1 {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, "Bad Request", "The login request is invalid or has expired.")
 		return
@@ -157,7 +163,7 @@ func (h *Handlers) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A new id at every login prevents session fixation.
-	h.setCookie(w, h.sessionCookieName(), id, 0, http.SameSiteStrictMode)
+	h.setSessionCookie(w, id, 0)
 	h.log.InfoContext(r.Context(), "login", slog.String("subject", identity.Subject))
 	// ReturnTo was reduced to a same-origin path by safeReturnTo, and appURL keeps the configured
 	// scheme and host, so the target can never leave the app.
@@ -213,7 +219,7 @@ func (h *Handlers) logout(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	h.setCookie(w, h.sessionCookieName(), "", -1, http.SameSiteStrictMode)
+	h.setSessionCookie(w, "", -1)
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{
 		"logoutUrl": h.provider.EndSessionURL(sess.IDToken, h.opts.AppBaseURL+"/"),
 	})
@@ -298,7 +304,7 @@ func (h *Handlers) refresh(ctx context.Context, id string, sess *session.Session
 }
 
 func (h *Handlers) current(r *http.Request) (string, *session.Session, error) {
-	c, err := r.Cookie(h.sessionCookieName())
+	c, err := r.Cookie(SessionCookie)
 	if err != nil || c.Value == "" || len(c.Value) > 128 {
 		return "", nil, session.ErrNotFound
 	}

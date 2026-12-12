@@ -7,6 +7,7 @@ import io.github.seadmustafa.polyglotbank.ledger.domain.Balances;
 import io.github.seadmustafa.polyglotbank.ledger.domain.CustomerDirectory;
 import io.github.seadmustafa.polyglotbank.ledger.domain.IdempotencyStore;
 import java.time.Clock;
+import java.time.temporal.ChronoUnit;
 import java.util.Currency;
 import java.util.List;
 import java.util.Optional;
@@ -87,7 +88,8 @@ public class AccountService {
                         profile.customerId(),
                         accounts.nextAccountNumber(),
                         cmd.currency(),
-                        clock.instant());
+                        // Postgres keeps microseconds; truncate so a replay returns identical JSON.
+                        clock.instant().truncatedTo(ChronoUnit.MICROS));
                 accounts.insert(opened);
                 if (!idempotency.saveIfAbsent(
                     cmd.ownerSubject(), cmd.idempotencyKey(), cmd.requestHash(), opened.id())) {

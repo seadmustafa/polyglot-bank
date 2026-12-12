@@ -9,6 +9,7 @@ import io.github.seadmustafa.polyglotbank.customer.domain.KycVerifier
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /** Use cases of the customer service. Transaction boundaries live here, never in adapters. */
@@ -27,7 +28,7 @@ class CustomerService(
     @Transactional
     fun getOrRegister(identity: Identity): Customer {
         customers.findBySubject(identity.subject)?.let { return it }
-        val (customer, registered) = Customer.register(identity, UUID.randomUUID(), clock.instant())
+        val (customer, registered) = Customer.register(identity, UUID.randomUUID(), clock.instant().truncatedTo(ChronoUnit.MICROS))
         if (customers.insertIfAbsent(customer)) {
             outbox.append(listOf(registered))
             return customer

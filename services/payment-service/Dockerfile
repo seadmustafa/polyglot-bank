@@ -10,7 +10,9 @@ WORKDIR /opt
 RUN jar xf /tmp/gradle.zip && rm /tmp/gradle.zip
 WORKDIR /workspace
 COPY . .
-RUN sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:payment-service:bootJar -x test --no-daemon --no-configuration-cache \
+# One retry: Maven Central answers 429 to bursts of parallel CI builds.
+RUN (sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:payment-service:bootJar -x test --no-daemon --no-configuration-cache \
+      || (sleep 30 && sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:payment-service:bootJar -x test --no-daemon --no-configuration-cache)) \
     && java -Djarmode=tools -jar services/payment-service/build/libs/app.jar extract --layers --launcher --destination /out
 
 FROM eclipse-temurin:25-jre-noble
