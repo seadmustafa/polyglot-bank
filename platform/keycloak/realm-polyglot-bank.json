@@ -59,17 +59,33 @@
       {
         "name": "admin",
         "description": "Platform administrator"
+      },
+      {
+        "name": "default-roles-polyglot-bank",
+        "description": "Roles every new user receives",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "customer",
+            "offline_access",
+            "uma_authorization"
+          ]
+        }
+      },
+      {
+        "name": "offline_access",
+        "description": "Offline access"
+      },
+      {
+        "name": "uma_authorization",
+        "description": "User-managed access"
       }
     ]
   },
   "defaultRole": {
     "name": "default-roles-polyglot-bank",
     "composite": true,
-    "composites": {
-      "realm": [
-        "customer"
-      ]
-    }
+    "clientRole": false
   },
   "requiredActions": [
     {

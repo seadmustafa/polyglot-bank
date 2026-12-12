@@ -13,8 +13,10 @@ test('a new customer signs in, verifies identity, opens an account and signs out
   await page.locator('#password').fill(user.password)
   await page.locator('#kc-login').click()
 
-  // Back in the app with a session
+  // Back in the app with a session; every new user gets the customer role by default.
   await expect(page.getByText('Signed in as')).toBeVisible()
+  const session = await (await page.request.get('/auth/session')).json()
+  expect(session.user.roles).toContain('customer')
   await expect(page.getByTestId('kyc-status')).toHaveText('Awaiting documents')
   await expect(page.getByText('Verify your identity to open an account.')).toBeVisible()
 

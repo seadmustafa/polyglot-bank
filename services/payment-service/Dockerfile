@@ -9,10 +9,18 @@ ADD --checksum=sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333
 WORKDIR /opt
 RUN jar xf /tmp/gradle.zip && rm /tmp/gradle.zip
 WORKDIR /workspace
-COPY . .
+# Dependencies first: this layer is reused from the build cache until a build file changes, so
+# most builds download nothing from Maven Central.
+COPY settings.gradle.kts build.gradle.kts gradle.properties ./
+COPY gradle/libs.versions.toml gradle/
+COPY services/ledger-service/build.gradle.kts services/ledger-service/
+COPY services/payment-service/build.gradle.kts services/payment-service/
+COPY services/customer-service/build.gradle.kts services/customer-service/
 # One retry: Maven Central answers 429 to bursts of parallel CI builds.
-RUN (sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:payment-service:bootJar -x test --no-daemon --no-configuration-cache \
-      || (sleep 30 && sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:payment-service:bootJar -x test --no-daemon --no-configuration-cache)) \
+RUN sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:payment-service:dependencies -q --no-daemon --no-configuration-cache >/dev/null \
+    || (sleep 60 && sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:payment-service:dependencies -q --no-daemon --no-configuration-cache >/dev/null)
+COPY . .
+RUN sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:payment-service:bootJar -x test --no-daemon --no-configuration-cache \
     && java -Djarmode=tools -jar services/payment-service/build/libs/app.jar extract --layers --launcher --destination /out
 
 FROM eclipse-temurin:25-jre-noble
