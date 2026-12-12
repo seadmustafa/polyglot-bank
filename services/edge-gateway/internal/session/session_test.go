@@ -11,7 +11,8 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const secret = "0123456789abcdef0123456789abcdef"
+// Not a real secret: any 32+ character string works for tests.
+var secret = strings.Repeat("t", 32)
 
 func newStore(t *testing.T, kv KV) *Store {
 	t.Helper()

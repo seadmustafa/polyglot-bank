@@ -2,8 +2,9 @@ package oidc_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/rsa"
 	"errors"
 	"net/url"
 	"strings"
@@ -99,8 +100,8 @@ func TestVerifyAccessRejectsBadTokens(t *testing.T) {
 	valid := jwt.Claims{Issuer: p.Issuer, Subject: "u", Audience: jwt.Audience{p.Audience}, Expiry: jwt.NewNumericDate(now.Add(time.Minute))}
 	azp := map[string]any{"azp": p.ClientID}
 
-	otherKey, _ := rsa.GenerateKey(rand.Reader, 2048)
-	forger, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: otherKey, KeyID: "test-key"}}, nil)
+	otherKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	forger, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: otherKey, KeyID: "test-key"}}, nil)
 	forged, _ := jwt.Signed(forger).Claims(valid).Claims(azp).Serialize()
 
 	cases := map[string]string{

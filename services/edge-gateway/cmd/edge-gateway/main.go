@@ -40,7 +40,7 @@ func run(logger *slog.Logger) error {
 	logger = logger.With(slog.String("service", cfg.ServiceName), slog.String("version", cfg.Version))
 
 	valkey := redis.NewClient(&redis.Options{Addr: cfg.ValkeyAddr, Password: cfg.ValkeyPassword})
-	defer valkey.Close()
+	defer func() { _ = valkey.Close() }()
 
 	store, err := session.NewStore(session.NewValkeyKV(valkey), cfg.SessionSecret)
 	if err != nil {
@@ -58,7 +58,7 @@ func run(logger *slog.Logger) error {
 	}, nil)
 
 	authHandlers := auth.New(store, provider, limiter, auth.Options{
-		AppBaseURL: cfg.AppBaseURL, CookieSecure: cfg.CookieSecure, IdleTTL: cfg.SessionIdleTTL,
+		AppBaseURL: cfg.AppBaseURL, IdleTTL: cfg.SessionIdleTTL,
 		TrustProxyHeaders: cfg.TrustProxyHeaders, AuthLimitPerMin: cfg.AuthRateLimitMin,
 		SessionLimitPerMin: cfg.RateLimitPerMin,
 	}, logger)

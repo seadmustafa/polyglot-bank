@@ -143,7 +143,7 @@ func TestFullLoginProxyAndLogout(t *testing.T) {
 	if info["authenticated"] != true || user["email"] != "ada@example.com" || csrf == "" {
 		t.Fatalf("session = %v", info)
 	}
-	if c := h.cookies["pb_session"]; c == nil || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+	if c := h.cookies[auth.SessionCookie]; c == nil || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("session cookie not hardened: %+v", c)
 	}
 
@@ -193,7 +193,7 @@ func TestAPIRequiresASession(t *testing.T) {
 	if resp := h.do(http.MethodGet, "/v1/accounts", nil, nil); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
 	}
-	if resp := h.do(http.MethodGet, "/v1/accounts", nil, map[string]string{"Cookie": "pb_session=forged"}); resp.StatusCode != http.StatusUnauthorized {
+	if resp := h.do(http.MethodGet, "/v1/accounts", nil, map[string]string{"Cookie": auth.SessionCookie + "=forged"}); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("forged cookie status = %d, want 401", resp.StatusCode)
 	}
 }
@@ -224,7 +224,7 @@ func TestCallbackRejectsLoginCSRFAndReplay(t *testing.T) {
 	if resp := h.do(http.MethodGet, "/auth/callback?code=code-1&state="+state, nil, nil); resp.StatusCode != http.StatusFound {
 		t.Fatalf("first callback = %d", resp.StatusCode)
 	}
-	h.cookies["pb_login"] = &http.Cookie{Name: "pb_login", Value: state}
+	h.cookies[auth.LoginCookie] = &http.Cookie{Name: auth.LoginCookie, Value: state}
 	if resp := h.do(http.MethodGet, "/auth/callback?code=code-1&state="+state, nil, nil); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("replayed callback = %d, want 400", resp.StatusCode)
 	}

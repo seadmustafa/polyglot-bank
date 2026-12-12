@@ -46,14 +46,14 @@ class SecurityConfig {
         Converter { jwt ->
             val realmAccess = jwt.getClaimAsMap("realm_access") ?: emptyMap<String, Any>()
             val roles = (realmAccess["roles"] as? Collection<*>).orEmpty().filterIsInstance<String>()
-            JwtAuthenticationToken(jwt, roles.map { SimpleGrantedAuthority("ROLE_$it") }, jwt.subject)
+            JwtAuthenticationToken(jwt, roles.map { SimpleGrantedAuthority("ROLE_$it") }, requireNotNull(jwt.subject) { "token has no subject" })
         }
 }
 
 /** Reads the caller's identity from a verified token. */
 fun JwtAuthenticationToken.identity(): Identity =
     Identity(
-        subject = token.subject,
+        subject = requireNotNull(token.subject) { "token has no subject" },
         email = token.getClaimAsString("email"),
         name = token.getClaimAsString("name") ?: token.getClaimAsString("preferred_username"),
     )

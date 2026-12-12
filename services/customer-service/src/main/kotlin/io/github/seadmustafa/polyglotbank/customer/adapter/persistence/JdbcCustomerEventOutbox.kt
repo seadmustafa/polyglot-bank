@@ -30,7 +30,7 @@ class JdbcCustomerEventOutbox(
                     """.trimIndent(),
                 ).param("id", UUID.randomUUID())
                 .param("aggregateId", event.customerId.toString())
-                .param("type", event::class.simpleName)
+                .param("type", requireNotNull(event::class.simpleName))
                 .param("payload", json.writeValueAsString(payloadOf(event)))
                 .param("occurredAt", Timestamp.from(event.occurredAt))
                 .update()

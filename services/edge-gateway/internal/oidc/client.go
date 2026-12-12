@@ -142,7 +142,7 @@ func (c *Client) token(ctx context.Context, form url.Values) (*Tokens, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oidc: token endpoint: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, fmt.Errorf("oidc: token response: %w", err)
@@ -295,7 +295,7 @@ func (c *Client) fetchKeys(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("oidc: jwks: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("oidc: jwks returned %d", resp.StatusCode)
 	}

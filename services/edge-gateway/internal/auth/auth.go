@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -39,7 +40,6 @@ type Provider interface {
 // Options configure the handlers.
 type Options struct {
 	AppBaseURL         string
-	CookieSecure       bool
 	IdleTTL            time.Duration
 	TrustProxyHeaders  bool
 	AuthLimitPerMin    int // login and callback, per client IP
@@ -69,24 +69,22 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.Handle("POST /auth/logout", h.limitByIP("session", h.opts.SessionLimitPerMin, h.RequireSession(http.HandlerFunc(h.logout))))
 }
 
-func (h *Handlers) sessionCookieName() string {
-	if h.opts.CookieSecure {
-		return "__Host-pb_session"
-	}
-	return "pb_session"
-}
+// Cookie names carry the __Host- prefix: the browser then insists on Secure, Path=/ and no
+// Domain, so no subdomain can set or read them. Browsers treat http://localhost as secure, so
+// this works in local development too.
+const (
+	SessionCookie = "__Host-pb_session"
+	LoginCookie   = "__Host-pb_login"
+)
 
-func (h *Handlers) loginCookieName() string {
-	if h.opts.CookieSecure {
-		return "__Host-pb_login"
-	}
-	return "pb_login"
-}
+func (h *Handlers) sessionCookieName() string { return SessionCookie }
+
+func (h *Handlers) loginCookieName() string { return LoginCookie }
 
 func (h *Handlers) setCookie(w http.ResponseWriter, name, value string, maxAge int, sameSite http.SameSite) {
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: value, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, Secure: h.opts.CookieSecure, SameSite: sameSite,
+		HttpOnly: true, Secure: true, SameSite: sameSite,
 	})
 }
 
@@ -161,7 +159,10 @@ func (h *Handlers) callback(w http.ResponseWriter, r *http.Request) {
 	// A new id at every login prevents session fixation.
 	h.setCookie(w, h.sessionCookieName(), id, 0, http.SameSiteStrictMode)
 	h.log.InfoContext(r.Context(), "login", slog.String("subject", identity.Subject))
-	http.Redirect(w, r, h.opts.AppBaseURL+pending.ReturnTo, http.StatusFound)
+	// ReturnTo was reduced to a same-origin path by safeReturnTo, and appURL keeps the configured
+	// scheme and host, so the target can never leave the app.
+	// nosemgrep: go.lang.security.injection.open-redirect.open-redirect
+	http.Redirect(w, r, h.appURL(pending.ReturnTo), http.StatusFound)
 }
 
 func (h *Handlers) rejectLogin(w http.ResponseWriter, r *http.Request, err error) {
@@ -330,6 +331,19 @@ func (h *Handlers) limitByIP(prefix string, limit int, next http.Handler) http.H
 func (h *Handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
 	h.log.ErrorContext(r.Context(), "auth handler failed", slog.String("error", err.Error()))
 	httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "Service Unavailable", "Try again shortly.")
+}
+
+// appURL resolves a same-origin path against the configured app origin.
+func (h *Handlers) appURL(path string) string {
+	base, err := url.Parse(h.opts.AppBaseURL + "/")
+	if err != nil {
+		return "/"
+	}
+	ref, err := url.Parse(path)
+	if err != nil || ref.Scheme != "" || ref.Host != "" || ref.User != nil {
+		return base.String()
+	}
+	return base.ResolveReference(ref).String()
 }
 
 func safeMethod(m string) bool {

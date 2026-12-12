@@ -3,8 +3,9 @@
 package oidctest
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +24,7 @@ type Provider struct {
 	ClientID string
 	Audience string
 
-	key    *rsa.PrivateKey
+	key    *ecdsa.PrivateKey
 	signer jose.Signer
 
 	mu         sync.Mutex
@@ -46,11 +47,11 @@ type Grant struct {
 // New starts a provider; it shuts down with the test.
 func New(t *testing.T) *Provider {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("key: %v", err)
 	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key, KeyID: "test-key", Algorithm: "RS256", Use: "sig"}}, nil)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: key, KeyID: "test-key", Algorithm: "ES256", Use: "sig"}}, nil)
 	if err != nil {
 		t.Fatalf("signer: %v", err)
 	}
@@ -59,7 +60,7 @@ func New(t *testing.T) *Provider {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /certs", func(w http.ResponseWriter, _ *http.Request) {
-		set := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "test-key", Algorithm: "RS256", Use: "sig"}}}
+		set := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "test-key", Algorithm: "ES256", Use: "sig"}}}
 		_ = json.NewEncoder(w).Encode(set)
 	})
 	mux.HandleFunc("POST /token", p.token)

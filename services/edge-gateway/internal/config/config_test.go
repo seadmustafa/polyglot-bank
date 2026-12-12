@@ -18,7 +18,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.ListenAddr != ":8080" || cfg.ShutdownTimeout != 15*time.Second || !cfg.CookieSecure {
+	if cfg.ListenAddr != ":8080" || cfg.ShutdownTimeout != 15*time.Second || cfg.SessionIdleTTL != 30*time.Minute {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 	if cfg.OIDC.InternalBase != cfg.OIDC.PublicBase {
@@ -64,7 +64,7 @@ func TestLoadAcceptsSecondsAndDurations(t *testing.T) {
 func TestLoadRejectsBadValues(t *testing.T) {
 	cases := map[string]string{
 		"HTTP_IDLE_TIMEOUT":     "soon",
-		"COOKIE_SECURE":         "maybe",
+		"TRUST_PROXY_HEADERS":   "maybe",
 		"RATE_LIMIT_PER_MINUTE": "-1",
 		"UPSTREAM_LEDGER":       "ledger:8083",
 		"SESSION_IDLE_TTL":      "0",

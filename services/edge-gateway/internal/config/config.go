@@ -32,7 +32,6 @@ type Config struct {
 	// SessionSecret derives the keys that encrypt sessions at rest and hash session ids.
 	SessionSecret  string
 	SessionIdleTTL time.Duration
-	CookieSecure   bool
 
 	// TrustProxyHeaders makes rate limiting key on X-Forwarded-For, set by our own nginx.
 	TrustProxyHeaders bool
@@ -112,9 +111,6 @@ func Load() (Config, error) {
 		if *d.dst, err = durationEnv(d.key, d.fallback); err != nil {
 			return Config{}, err
 		}
-	}
-	if cfg.CookieSecure, err = boolEnv("COOKIE_SECURE", true); err != nil {
-		return Config{}, err
 	}
 	if cfg.TrustProxyHeaders, err = boolEnv("TRUST_PROXY_HEADERS", false); err != nil {
 		return Config{}, err
