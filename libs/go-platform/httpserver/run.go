@@ -45,7 +45,8 @@ func Run(ctx context.Context, logger *slog.Logger, srv *Server, cfg envconfig.HT
 
 	srv.SetReady(false)
 	logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	// ctx is already cancelled here; keep its values but give the drain its own deadline.
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 	defer cancel()
 	return httpServer.Shutdown(shutdownCtx)
 }
