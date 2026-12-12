@@ -31,7 +31,10 @@
   "otpPolicyPeriod": 30,
   "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
   "internationalizationEnabled": true,
-  "supportedLocales": ["en", "tr"],
+  "supportedLocales": [
+    "en",
+    "tr"
+  ],
   "defaultLocale": "en",
   "eventsEnabled": true,
   "eventsExpiration": 2592000,
@@ -45,15 +48,28 @@
   },
   "roles": {
     "realm": [
-      { "name": "customer", "description": "Retail customer" },
-      { "name": "analyst", "description": "Fraud analyst: reviews held transfers" },
-      { "name": "admin", "description": "Platform administrator" }
+      {
+        "name": "customer",
+        "description": "Retail customer"
+      },
+      {
+        "name": "analyst",
+        "description": "Fraud analyst: reviews held transfers"
+      },
+      {
+        "name": "admin",
+        "description": "Platform administrator"
+      }
     ]
   },
   "defaultRole": {
     "name": "default-roles-polyglot-bank",
     "composite": true,
-    "composites": { "realm": ["customer"] }
+    "composites": {
+      "realm": [
+        "customer"
+      ]
+    }
   },
   "requiredActions": [
     {
@@ -88,16 +104,42 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "frontchannelLogout": true,
-      "redirectUris": ["http://localhost:8080/auth/callback"],
-      "webOrigins": ["http://localhost:5173"],
+      "redirectUris": [
+        "http://localhost:5173/auth/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:5173"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://localhost:5173/*",
         "access.token.lifespan": "300",
         "use.refresh.tokens": "true"
       },
-      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email", "basic"],
-      "optionalClientScopes": ["offline_access"]
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email",
+        "basic"
+      ],
+      "optionalClientScopes": [
+        "offline_access"
+      ],
+      "protocolMappers": [
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "polyglot-bank-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
     }
   ]
 }

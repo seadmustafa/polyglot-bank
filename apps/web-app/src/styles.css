@@ -13,3 +13,20 @@
   .card { background: #1d2024; border-color: #33373d; }
   .tag { background: #2a2e34; }
 }
+a.button, button {
+  display: inline-block; margin-top: 0.75rem; padding: 0.5rem 1rem; border-radius: 6px; border: 0;
+  background: #1f5fbf; color: #fff; font: inherit; text-decoration: none; cursor: pointer;
+}
+button.secondary { background: transparent; color: inherit; border: 1px solid currentColor; margin: 0; }
+button:disabled { opacity: 0.6; cursor: progress; }
+label { display: block; margin-top: 0.75rem; font-weight: 600; }
+select { margin-top: 0.25rem; padding: 0.4rem; font: inherit; }
+table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+th, td { text-align: left; padding: 0.4rem 0.25rem; border-bottom: 1px solid #dde1e6; }
+.number { text-align: right; font-variant-numeric: tabular-nums; }
+.mono { font-family: ui-monospace, monospace; }
+.muted { color: #5b6470; }
+.error { color: #b42318; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+[data-state='APPROVED'] { color: #0a7d32; }
+[data-state='REJECTED'] { color: #b42318; }

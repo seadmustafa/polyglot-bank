@@ -2,7 +2,7 @@
 COMPOSE := docker compose --env-file .env -f platform/compose/compose.yaml
 
 .DEFAULT_GOAL := help
-.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm lint-contracts scan
+.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e lint-contracts scan
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -14,8 +14,10 @@ up: ## Start the infrastructure (Postgres, Kafka, Keycloak, Vault, observability
 	$(COMPOSE) up -d --wait postgres valkey kafka schema-registry kafka-connect keycloak vault otel-lgtm mailpit
 	$(MAKE) init
 
-up-all: ## Start the infrastructure and every service
-	$(COMPOSE) --profile apps up -d --build --wait
+APPS := customer-service payment-service ledger-service fraud-service insights-service notification-service edge-gateway web-app
+
+up-all: ## Start the infrastructure and every service (web app on http://localhost:5173)
+	$(COMPOSE) --profile apps up -d --build --wait postgres valkey kafka schema-registry kafka-connect keycloak vault otel-lgtm mailpit $(APPS)
 	$(MAKE) init
 
 init: ## Create Kafka topics and the Vault transit key (idempotent)
@@ -45,6 +47,10 @@ test-web:
 
 test-jvm:
 	gradle build
+
+e2e: ## Run the Playwright journeys against a running stack (make up-all first)
+	cd tests/e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium && \
+	  set -a && . ../../.env && set +a && pnpm test
 
 lint-contracts: ## Lint OpenAPI, Protobuf and Avro contracts
 	cd contracts && pnpm install --frozen-lockfile && pnpm lint

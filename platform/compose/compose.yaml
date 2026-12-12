@@ -161,6 +161,10 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?run make env}
+      # Browsers use the public URL; services reach Keycloak inside the network. Tokens always
+      # carry the public issuer.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "true"
       PB_GATEWAY_CLIENT_SECRET: ${PB_GATEWAY_CLIENT_SECRET:?run make env}
@@ -221,17 +225,37 @@ services:
   edge-gateway:
     <<: *app
     build: { context: ../../services/edge-gateway }
+    depends_on:
+      valkey: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
     environment:
       <<: *app-env
       LISTEN_ADDR: ":8080"
+      OIDC_PUBLIC_BASE: http://localhost:8180/realms/polyglot-bank
+      OIDC_INTERNAL_BASE: http://keycloak:8080/realms/polyglot-bank
+      OIDC_CLIENT_SECRET: ${PB_GATEWAY_CLIENT_SECRET}
+      APP_BASE_URL: http://localhost:5173
+      VALKEY_ADDR: valkey:6379
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET:?run make env}
+      TRUST_PROXY_HEADERS: "true"
+      UPSTREAM_CUSTOMER: http://customer-service:8081
+      UPSTREAM_LEDGER: http://ledger-service:8083
     ports: ["127.0.0.1:8080:8080"]
 
   customer-service:
     <<: *app
     build: { context: ../.., dockerfile: services/customer-service/Dockerfile }
+    depends_on:
+      postgres: { condition: service_healthy }
     environment:
       <<: *app-env
       PORT: "8081"
+      DB_URL: jdbc:postgresql://postgres:5432/customer_db
+      DB_USERNAME: customer_svc
+      DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
+      OIDC_ISSUER: http://localhost:8180/realms/polyglot-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/certs
     ports: ["127.0.0.1:8081:8081"]
 
   payment-service:
@@ -245,9 +269,17 @@ services:
   ledger-service:
     <<: *app
     build: { context: ../.., dockerfile: services/ledger-service/Dockerfile }
+    depends_on:
+      postgres: { condition: service_healthy }
     environment:
       <<: *app-env
       PORT: "8083"
+      DB_URL: jdbc:postgresql://postgres:5432/ledger_db
+      DB_USERNAME: ledger_svc
+      DB_PASSWORD: ${LEDGER_DB_PASSWORD}
+      OIDC_ISSUER: http://localhost:8180/realms/polyglot-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/certs
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
     ports: ["127.0.0.1:8083:8083"]
 
   fraud-service:
@@ -277,6 +309,7 @@ services:
   web-app:
     <<: *app
     build: { context: ../../apps/web-app }
+    depends_on: [edge-gateway]
     tmpfs: ["/tmp", "/var/cache/nginx"]
     ports: ["127.0.0.1:5173:8080"]
 

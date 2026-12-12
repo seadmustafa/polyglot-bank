@@ -1,0 +1,346 @@
+// Package auth implements the gateway's backend-for-frontend login: the OIDC code flow with
+// PKCE, server-side sessions behind an httpOnly cookie, CSRF protection, and silent token
+// refresh. Tokens never reach the browser.
+package auth
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/httpx"
+	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/oidc"
+	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/ratelimit"
+	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/session"
+)
+
+// CSRFHeader must echo the session's CSRF token on every state-changing request.
+const CSRFHeader = "X-CSRF-Token"
+
+const (
+	loginTTL      = 10 * time.Minute
+	refreshMargin = 30 * time.Second
+)
+
+// Provider is the part of the OIDC client the handlers use.
+type Provider interface {
+	AuthCodeURL(state, nonce, codeVerifier string) string
+	EndSessionURL(idToken, postLogoutRedirect string) string
+	Exchange(ctx context.Context, code, codeVerifier string) (*oidc.Tokens, error)
+	Refresh(ctx context.Context, refreshToken string) (*oidc.Tokens, error)
+	VerifyLogin(ctx context.Context, t *oidc.Tokens, nonce string) (*oidc.Identity, error)
+	VerifyAccess(ctx context.Context, raw string) ([]string, string, error)
+}
+
+// Options configure the handlers.
+type Options struct {
+	AppBaseURL         string
+	CookieSecure       bool
+	IdleTTL            time.Duration
+	TrustProxyHeaders  bool
+	AuthLimitPerMin    int // login and callback, per client IP
+	SessionLimitPerMin int // session probe and logout, per client IP
+}
+
+// Handlers serve /auth/* and provide the session middleware for /v1/*.
+type Handlers struct {
+	store    *session.Store
+	provider Provider
+	limiter  ratelimit.Limiter
+	opts     Options
+	log      *slog.Logger
+	now      func() time.Time
+}
+
+// New wires the handlers.
+func New(store *session.Store, provider Provider, limiter ratelimit.Limiter, opts Options, log *slog.Logger) *Handlers {
+	return &Handlers{store: store, provider: provider, limiter: limiter, opts: opts, log: log, now: time.Now}
+}
+
+// Register mounts the /auth routes.
+func (h *Handlers) Register(mux *http.ServeMux) {
+	mux.Handle("GET /auth/login", h.limitByIP("auth", h.opts.AuthLimitPerMin, http.HandlerFunc(h.login)))
+	mux.Handle("GET /auth/callback", h.limitByIP("auth", h.opts.AuthLimitPerMin, http.HandlerFunc(h.callback)))
+	mux.Handle("GET /auth/session", h.limitByIP("session", h.opts.SessionLimitPerMin, http.HandlerFunc(h.sessionInfo)))
+	mux.Handle("POST /auth/logout", h.limitByIP("session", h.opts.SessionLimitPerMin, h.RequireSession(http.HandlerFunc(h.logout))))
+}
+
+func (h *Handlers) sessionCookieName() string {
+	if h.opts.CookieSecure {
+		return "__Host-pb_session"
+	}
+	return "pb_session"
+}
+
+func (h *Handlers) loginCookieName() string {
+	if h.opts.CookieSecure {
+		return "__Host-pb_login"
+	}
+	return "pb_login"
+}
+
+func (h *Handlers) setCookie(w http.ResponseWriter, name, value string, maxAge int, sameSite http.SameSite) {
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: value, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: h.opts.CookieSecure, SameSite: sameSite,
+	})
+}
+
+// login starts the code flow. The state is bound to this browser by a short-lived cookie, which
+// stops an attacker from completing their own login in a victim's browser (login CSRF).
+func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
+	state, err1 := session.RandomToken(32)
+	nonce, err2 := session.RandomToken(32)
+	verifier, err3 := session.RandomToken(48)
+	if err := errors.Join(err1, err2, err3); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	pending := session.PendingLogin{CodeVerifier: verifier, Nonce: nonce, ReturnTo: safeReturnTo(r.URL.Query().Get("returnTo"))}
+	if err := h.store.PutLogin(r.Context(), state, pending, loginTTL); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	// Lax so the cookie survives the top-level redirect back from the identity provider.
+	h.setCookie(w, h.loginCookieName(), state, int(loginTTL.Seconds()), http.SameSiteLaxMode)
+	http.Redirect(w, r, h.provider.AuthCodeURL(state, nonce, verifier), http.StatusFound)
+}
+
+func (h *Handlers) callback(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	h.setCookie(w, h.loginCookieName(), "", -1, http.SameSiteLaxMode)
+
+	if q.Get("error") != "" {
+		h.log.InfoContext(r.Context(), "login cancelled or refused by the identity provider", slog.String("error", q.Get("error")))
+		http.Redirect(w, r, h.opts.AppBaseURL+"/?login=failed", http.StatusFound)
+		return
+	}
+	state, code := q.Get("state"), q.Get("code")
+	cookie, err := r.Cookie(h.loginCookieName())
+	if state == "" || code == "" || err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(state)) != 1 {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, "Bad Request", "The login request is invalid or has expired.")
+		return
+	}
+	pending, err := h.store.TakeLogin(r.Context(), state)
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, "Bad Request", "The login request is invalid or has expired.")
+		return
+	}
+
+	tokens, err := h.provider.Exchange(r.Context(), code, pending.CodeVerifier)
+	if err != nil {
+		h.rejectLogin(w, r, err)
+		return
+	}
+	identity, err := h.provider.VerifyLogin(r.Context(), tokens, pending.Nonce)
+	if err != nil {
+		h.rejectLogin(w, r, err)
+		return
+	}
+
+	id, err1 := session.NewID()
+	csrf, err2 := session.RandomToken(32)
+	if err := errors.Join(err1, err2); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	now := h.now()
+	sess := &session.Session{
+		Subject: identity.Subject, Email: identity.Email, Name: identity.Name, Roles: identity.Roles,
+		AccessToken: tokens.AccessToken, RefreshToken: tokens.RefreshToken, IDToken: tokens.IDToken,
+		AccessExpiresAt: oidc.ExpiresAt(tokens, now), CSRFToken: csrf, CreatedAt: now,
+	}
+	if err := h.store.Save(r.Context(), id, sess, h.opts.IdleTTL); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	// A new id at every login prevents session fixation.
+	h.setCookie(w, h.sessionCookieName(), id, 0, http.SameSiteStrictMode)
+	h.log.InfoContext(r.Context(), "login", slog.String("subject", identity.Subject))
+	http.Redirect(w, r, h.opts.AppBaseURL+pending.ReturnTo, http.StatusFound)
+}
+
+func (h *Handlers) rejectLogin(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, oidc.ErrTokenRejected) {
+		h.log.WarnContext(r.Context(), "login rejected", slog.String("reason", err.Error()))
+		httpx.WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", "Login could not be completed.")
+		return
+	}
+	h.log.ErrorContext(r.Context(), "identity provider unavailable", slog.String("error", err.Error()))
+	httpx.WriteProblem(w, r, http.StatusBadGateway, "Bad Gateway", "The identity provider is unavailable.")
+}
+
+type sessionView struct {
+	Authenticated bool      `json:"authenticated"`
+	User          *userView `json:"user,omitempty"`
+	CSRFToken     string    `json:"csrfToken,omitempty"`
+}
+
+type userView struct {
+	Subject string   `json:"subject"`
+	Email   string   `json:"email,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Roles   []string `json:"roles"`
+}
+
+// sessionInfo tells the web app who is signed in and hands it the CSRF token.
+func (h *Handlers) sessionInfo(w http.ResponseWriter, r *http.Request) {
+	id, sess, err := h.current(r)
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, sessionView{Authenticated: false})
+		return
+	}
+	_ = h.store.Touch(r.Context(), id, h.opts.IdleTTL)
+	roles := sess.Roles
+	if roles == nil {
+		roles = []string{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, sessionView{
+		Authenticated: true,
+		User:          &userView{Subject: sess.Subject, Email: sess.Email, Name: sess.Name, Roles: roles},
+		CSRFToken:     sess.CSRFToken,
+	})
+}
+
+func (h *Handlers) logout(w http.ResponseWriter, r *http.Request) {
+	id, sess := FromContext(r.Context())
+	if err := h.store.Delete(r.Context(), id); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.setCookie(w, h.sessionCookieName(), "", -1, http.SameSiteStrictMode)
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{
+		"logoutUrl": h.provider.EndSessionURL(sess.IDToken, h.opts.AppBaseURL+"/"),
+	})
+}
+
+type ctxKey struct{}
+
+type ctxValue struct {
+	id   string
+	sess *session.Session
+}
+
+// WithSession attaches a session to a context, as RequireSession does.
+func WithSession(ctx context.Context, id string, sess *session.Session) context.Context {
+	return context.WithValue(ctx, ctxKey{}, ctxValue{id: id, sess: sess})
+}
+
+// FromContext returns the session the middleware attached.
+func FromContext(ctx context.Context) (string, *session.Session) {
+	v, _ := ctx.Value(ctxKey{}).(ctxValue)
+	return v.id, v.sess
+}
+
+// RequireSession rejects requests without a valid session, enforces CSRF on state-changing
+// methods, refreshes the access token shortly before it expires, and slides the idle timeout.
+func (h *Handlers) RequireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, sess, err := h.current(r)
+		if err != nil {
+			httpx.WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", "Sign in to continue.")
+			return
+		}
+		if !safeMethod(r.Method) {
+			got := r.Header.Get(CSRFHeader)
+			if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(sess.CSRFToken)) != 1 {
+				httpx.WriteProblem(w, r, http.StatusForbidden, "Forbidden", "Missing or invalid CSRF token.")
+				return
+			}
+		}
+		if h.now().Add(refreshMargin).After(sess.AccessExpiresAt) {
+			if err := h.refresh(r.Context(), id, sess); err != nil {
+				if errors.Is(err, oidc.ErrTokenRejected) {
+					_ = h.store.Delete(r.Context(), id)
+					httpx.WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", "Your session has ended; sign in again.")
+					return
+				}
+				h.log.ErrorContext(r.Context(), "token refresh failed", slog.String("error", err.Error()))
+				httpx.WriteProblem(w, r, http.StatusBadGateway, "Bad Gateway", "The identity provider is unavailable.")
+				return
+			}
+		} else {
+			_ = h.store.Touch(r.Context(), id, h.opts.IdleTTL)
+		}
+		next.ServeHTTP(w, r.WithContext(WithSession(r.Context(), id, sess)))
+	})
+}
+
+func (h *Handlers) refresh(ctx context.Context, id string, sess *session.Session) error {
+	if sess.RefreshToken == "" {
+		return oidc.ErrTokenRejected
+	}
+	tokens, err := h.provider.Refresh(ctx, sess.RefreshToken)
+	if err != nil {
+		return err
+	}
+	roles, sub, err := h.provider.VerifyAccess(ctx, tokens.AccessToken)
+	if err != nil {
+		return err
+	}
+	if sub != sess.Subject {
+		return oidc.ErrTokenRejected
+	}
+	sess.AccessToken, sess.Roles = tokens.AccessToken, roles
+	sess.AccessExpiresAt = oidc.ExpiresAt(tokens, h.now())
+	if tokens.RefreshToken != "" {
+		sess.RefreshToken = tokens.RefreshToken
+	}
+	if tokens.IDToken != "" {
+		sess.IDToken = tokens.IDToken
+	}
+	return h.store.Save(ctx, id, sess, h.opts.IdleTTL)
+}
+
+func (h *Handlers) current(r *http.Request) (string, *session.Session, error) {
+	c, err := r.Cookie(h.sessionCookieName())
+	if err != nil || c.Value == "" || len(c.Value) > 128 {
+		return "", nil, session.ErrNotFound
+	}
+	sess, err := h.store.Load(r.Context(), c.Value)
+	if err != nil {
+		return "", nil, err
+	}
+	return c.Value, sess, nil
+}
+
+func (h *Handlers) limitByIP(prefix string, limit int, next http.Handler) http.Handler {
+	if limit <= 0 {
+		limit = 60
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		res, err := h.limiter.Allow(r.Context(), prefix+":"+httpx.ClientIP(r, h.opts.TrustProxyHeaders), limit, time.Minute)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		httpx.SetRateLimitHeaders(w, res)
+		if !res.Allowed {
+			httpx.TooManyRequests(w, r, res)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *Handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
+	h.log.ErrorContext(r.Context(), "auth handler failed", slog.String("error", err.Error()))
+	httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "Service Unavailable", "Try again shortly.")
+}
+
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+// safeReturnTo accepts only same-origin relative paths, which blocks open redirects.
+func safeReturnTo(raw string) string {
+	if raw == "" || len(raw) > 200 || !strings.HasPrefix(raw, "/") ||
+		strings.HasPrefix(raw, "//") || strings.ContainsAny(raw, "\\\r\n\t") {
+		return "/"
+	}
+	return raw
+}

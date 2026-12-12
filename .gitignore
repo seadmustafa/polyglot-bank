@@ -29,3 +29,7 @@ __pycache__/
 .vscode/
 *.iml
 .DS_Store
+
+# Playwright
+playwright-report/
+test-results/

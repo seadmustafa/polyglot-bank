@@ -17,8 +17,8 @@ It demonstrates, end to end and with tests: an orchestrated **saga** for money t
 double-entry ledger, idempotent APIs, and a DevSecOps pipeline with SonarQube, SAST, SCA, DAST,
 signed images and SBOMs.
 
-> Status: **Phase 1 (foundations)**. Every service runs and passes the full pipeline; business
-> features land phase by phase. See the [roadmap](#roadmap).
+> Status: **Phase 2 (walking skeleton)**. Sign in, verify your identity and open an account,
+> end to end. Business features land phase by phase; see the [roadmap](#roadmap).
 
 ## Architecture
 
@@ -109,6 +109,13 @@ make help      # all targets
 
 All ports bind to `127.0.0.1` only.
 
+**Try it:** run `make up-all`, open http://localhost:5173, choose **Sign in**, then **Register** on
+the Keycloak page. Verification emails land in Mailpit. Keycloak asks you to set up a one-time
+password app at first sign-in. Then verify your identity (the stub provider approves every
+document whose id does not end in `e` or `f`) and open a TRY or EUR account.
+
+`make e2e` runs the same journey in a real browser with Playwright.
+
 > **Gradle wrapper:** the repository does not yet include `gradlew`. Run `gradle wrapper
 > --gradle-version 9.9.4` once and commit the result, or use Gradle 9.9 directly. CI pins the same
 > version.
@@ -140,8 +147,8 @@ the APIs they exercise are built. Report vulnerabilities as described in [SECURI
 
 | Phase | Delivers | Status |
 | --- | --- | --- |
-| 1. Foundations | Monorepo, contracts, local platform, CI with SonarQube and security scans; a runnable service in every language | In progress |
-| 2. Walking skeleton | Sign-up, KYC, open an account, see the balance (gateway, customer, ledger, web app) | Planned |
+| 1. Foundations | Monorepo, contracts, local platform, CI with SonarQube and security scans; a runnable service in every language | Done |
+| 2. Walking skeleton | Sign-up, KYC, open an account, see the balance (gateway, customer, ledger, web app) | In progress |
 | 3. Transfer saga | Payment saga, fraud scoring, outbox and inbox, notifications, concurrency and chaos tests | Planned |
 | 4. Read side and ML | Insights projections, history and statements; fraud-model training and ONNX hand-over | Planned |
 | 5. Hardening | Performance suite, chaos, DAST and pentest report, Helm on Kubernetes, SLO dashboards | Planned |

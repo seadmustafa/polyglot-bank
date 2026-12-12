@@ -22,6 +22,8 @@ servers:
 security:
   - sessionCookie: []
 tags:
+  - name: Session
+    description: Sign-in, sign-out and session state, handled by the gateway (BFF)
   - name: Customer
     description: Profile and identity verification
   - name: Accounts
@@ -34,6 +36,129 @@ tags:
     description: Back-office review of held transfers
 
 paths:
+  /auth/login:
+    get:
+      tags: [Session]
+      operationId: login
+      summary: Start sign-in (browser navigation, not fetch)
+      description: |
+        Redirects the browser to the identity provider with the authorization code flow and
+        PKCE. The OAuth state is bound to this browser with a short-lived cookie.
+      security: []
+      parameters:
+        - name: returnTo
+          in: query
+          description: Same-origin path to land on after sign-in; anything else becomes `/`.
+          schema:
+            { type: string, maxLength: 200, pattern: "^/[A-Za-z0-9/_?=&.-]*$" }
+      responses:
+        "302":
+          description: Redirect to the identity provider.
+          headers:
+            Location:
+              description: Authorization endpoint URL.
+              schema: { type: string, format: uri, maxLength: 2000 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/callback:
+    get:
+      tags: [Session]
+      operationId: loginCallback
+      summary: Finish sign-in (called by the identity provider's redirect)
+      description: |
+        Exchanges the code, verifies the ID and access tokens, creates the session cookie and
+        redirects to the requested page. Tokens stay on the server.
+      security: []
+      parameters:
+        - name: code
+          in: query
+          schema:
+            { type: string, maxLength: 2000, pattern: "^[A-Za-z0-9._~-]+$" }
+        - name: state
+          in: query
+          schema: { type: string, maxLength: 200, pattern: "^[A-Za-z0-9_-]+$" }
+      responses:
+        "302":
+          description: Signed in; redirect into the app.
+          headers:
+            Location:
+              description: App page to open.
+              schema: { type: string, format: uri, maxLength: 2000 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/session:
+    get:
+      tags: [Session]
+      operationId: getSession
+      summary: Who is signed in, and the CSRF token for write requests
+      description: Always 200; `authenticated` is false when there is no valid session.
+      security:
+        - sessionCookie: []
+        - {}
+      responses:
+        "200":
+          description: The session state.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/logout:
+    post:
+      tags: [Session]
+      operationId: logout
+      summary: Sign out
+      description: Ends the session and returns the identity provider's logout URL to navigate to.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: Signed out.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [logoutUrl]
+                properties:
+                  logoutUrl: { type: string, format: uri, maxLength: 4000 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/me:
     get:
       tags: [Customer]
@@ -686,6 +811,27 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    SessionState:
+      type: object
+      additionalProperties: false
+      required: [authenticated]
+      properties:
+        authenticated: { type: boolean }
+        csrfToken: { type: string, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" }
+        user:
+          type: object
+          additionalProperties: false
+          required: [subject, roles]
+          properties:
+            subject: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9-]+$" }
+            email: { type: string, format: email, maxLength: 254 }
+            name: { type: string, maxLength: 200, pattern: "^[^<>]*$" }
+            roles:
+              type: array
+              maxItems: 20
+              items:
+                { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" }
+
     Uuid:
       type: string
       format: uuid
