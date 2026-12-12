@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seadmustafa/polyglot-bank/libs/go-platform/httpserver"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/auth"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/oidc"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/oidc/oidctest"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/proxy"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/ratelimit"
-	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/server"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/session"
 )
 
@@ -67,7 +67,7 @@ func newHarness(t *testing.T, authLimit int) *harness {
 	}, nil)
 	h := auth.New(store, client, limiter, auth.Options{AppBaseURL: appBase, IdleTTL: time.Hour, AuthLimitPerMin: authLimit, SessionLimitPerMin: 1000}, log)
 	api := proxy.New(proxy.Options{Routes: []proxy.Route{{Prefix: "/v1/accounts", Upstream: upURL}}, LimitPerMin: 100}, limiter, log)
-	srv := server.New(server.Info{}, log, server.Options{Routes: func(mux *http.ServeMux) {
+	srv := httpserver.New(httpserver.Info{}, log, httpserver.Options{Routes: func(mux *http.ServeMux) {
 		h.Register(mux)
 		mux.Handle("/v1/", h.RequireSession(api.Handler()))
 	}})

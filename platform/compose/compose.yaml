@@ -224,7 +224,7 @@ services:
   # ---------- services (profile "apps") ----------
   edge-gateway:
     <<: *app
-    build: { context: ../../services/edge-gateway }
+    build: { context: ../.., dockerfile: services/edge-gateway/Dockerfile }
     depends_on:
       valkey: { condition: service_healthy }
       keycloak: { condition: service_healthy }
@@ -300,7 +300,7 @@ services:
 
   notification-service:
     <<: *app
-    build: { context: ../../services/notification-service }
+    build: { context: ../.., dockerfile: services/notification-service/Dockerfile }
     environment:
       <<: *app-env
       LISTEN_ADDR: ":8086"

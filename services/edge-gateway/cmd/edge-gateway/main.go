@@ -3,23 +3,21 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/seadmustafa/polyglot-bank/libs/go-platform/httpserver"
 
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/auth"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/config"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/oidc"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/proxy"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/ratelimit"
-	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/server"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/session"
 )
 
@@ -37,7 +35,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	logger = logger.With(slog.String("service", cfg.ServiceName), slog.String("version", cfg.Version))
+	logger = logger.With(slog.String("service", cfg.Service.Name), slog.String("version", cfg.Service.Version))
 
 	valkey := redis.NewClient(&redis.Options{Addr: cfg.ValkeyAddr, Password: cfg.ValkeyPassword})
 	defer func() { _ = valkey.Close() }()
@@ -69,49 +67,14 @@ func run(logger *slog.Logger) error {
 	}
 	api := proxy.New(proxy.Options{Routes: routes, LimitPerMin: cfg.RateLimitPerMin, TrustProxyHeaders: cfg.TrustProxyHeaders}, limiter, logger)
 
-	srv := server.New(server.Info{Service: cfg.ServiceName, Version: cfg.Version}, logger, server.Options{
+	srv := httpserver.New(httpserver.Info{Service: cfg.Service.Name, Version: cfg.Service.Version}, logger, httpserver.Options{
 		Routes: func(mux *http.ServeMux) {
 			authHandlers.Register(mux)
 			mux.Handle("/v1/", authHandlers.RequireSession(api.Handler()))
 		},
 		Ready: store.Ping,
 	})
-
-	httpServer := &http.Server{
-		Addr:              cfg.ListenAddr,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: cfg.ReadTimeout,
-		ReadTimeout:       cfg.ReadTimeout,
-		WriteTimeout:      cfg.WriteTimeout,
-		IdleTimeout:       cfg.IdleTimeout,
-		MaxHeaderBytes:    1 << 16,
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("listening", slog.String("addr", cfg.ListenAddr))
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
-	srv.SetReady(true)
-
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
-	}
-
-	// Stop taking new traffic first, then drain in-flight requests.
-	srv.SetReady(false)
-	logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer cancel()
-	return httpServer.Shutdown(shutdownCtx)
+	return httpserver.Run(context.Background(), logger, srv, cfg.HTTP)
 }
 
 func upstreamRoutes(u config.Upstreams) ([]proxy.Route, error) {

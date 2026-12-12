@@ -1,21 +1,22 @@
-// Package server wires the gateway's HTTP routes and cross-cutting middleware.
-package server
+// Package httpserver is the HTTP server every Polyglot Bank Go service runs: health and
+// readiness probes, build info, security headers, request ids, structured access logs, RFC 9457
+// problems, and graceful shutdown.
+package httpserver
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"sync/atomic"
 	"time"
-
-	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/httpx"
 )
 
 // RequestIDHeader carries the correlation id end to end.
-const RequestIDHeader = httpx.RequestIDHeader
+const RequestIDHeader = "X-Request-Id"
 
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9\-]{8,64}$`)
 
@@ -59,19 +60,19 @@ func (s *Server) Handler() http.Handler {
 		s.opts.Routes(mux)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteProblem(w, r, http.StatusNotFound, "Not Found", "No route matches this request.")
+		WriteProblem(w, r, http.StatusNotFound, "Not Found", "No route matches this request.")
 	})
 
 	return s.requestID(s.accessLog(securityHeaders(mux)))
 }
 
 func (s *Server) live(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "UP"})
+	WriteJSON(w, http.StatusOK, map[string]string{"status": "UP"})
 }
 
 func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	if !s.ready.Load() {
-		httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "DOWN"})
+		WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "DOWN"})
 		return
 	}
 	if s.opts.Ready != nil {
@@ -79,15 +80,15 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		if err := s.opts.Ready(ctx); err != nil {
 			s.logger.WarnContext(r.Context(), "not ready", slog.String("error", err.Error()))
-			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "DOWN"})
+			WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "DOWN"})
 			return
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "UP"})
+	WriteJSON(w, http.StatusOK, map[string]string{"status": "UP"})
 }
 
 func (s *Server) infoHandler(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, s.info)
+	WriteJSON(w, http.StatusOK, s.info)
 }
 
 // securityHeaders applies defensive headers to every response, API and error alike.
@@ -155,4 +156,22 @@ func newRequestID() string {
 		return "0000000000000000"
 	}
 	return hex.EncodeToString(b)
+}
+
+// WriteJSON writes body as JSON with the given status.
+func WriteJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// WriteProblem answers with an RFC 9457 problem document. Details never carry internal errors.
+func WriteProblem(w http.ResponseWriter, r *http.Request, status int, title, detail string) {
+	body := map[string]any{"type": "about:blank", "title": title, "status": status, "detail": detail}
+	if id := r.Header.Get(RequestIDHeader); id != "" {
+		body["requestId"] = id
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
 }

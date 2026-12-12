@@ -79,6 +79,7 @@ services/
   fraud-service/         Rust        :8084
   insights-service/      Python      :8085
   notification-service/  Go          :8086
+libs/go-platform/        Shared Go runtime: HTTP server, health probes, config (used by both Go services)
 contracts/               OpenAPI 3.1, Protobuf (buf), Avro event schemas
 platform/                Docker Compose, Keycloak realm, Postgres, Kafka and Vault init
 docs/                    Architecture notes and decision records (ADRs)

@@ -6,20 +6,16 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/seadmustafa/polyglot-bank/libs/go-platform/envconfig"
 )
 
 // Config holds every setting the gateway reads at start-up.
 type Config struct {
-	ServiceName     string
-	Version         string
-	ListenAddr      string
-	ShutdownTimeout time.Duration
-	ReadTimeout     time.Duration
-	WriteTimeout    time.Duration
-	IdleTimeout     time.Duration
+	Service envconfig.Service
+	HTTP    envconfig.HTTP
 
 	OIDC OIDC
 
@@ -75,50 +71,38 @@ type Upstreams struct {
 // Load reads the configuration from environment variables and applies safe defaults.
 func Load() (Config, error) {
 	cfg := Config{
-		ServiceName: getEnv("SERVICE_NAME", "edge-gateway"),
-		Version:     getEnv("SERVICE_VERSION", "dev"),
-		ListenAddr:  getEnv("LISTEN_ADDR", ":8080"),
+		Service: envconfig.LoadService("edge-gateway"),
 		OIDC: OIDC{
-			PublicBase:   strings.TrimRight(getEnv("OIDC_PUBLIC_BASE", "http://localhost:8180/realms/polyglot-bank"), "/"),
-			ClientID:     getEnv("OIDC_CLIENT_ID", "pb-gateway"),
+			PublicBase:   strings.TrimRight(envconfig.String("OIDC_PUBLIC_BASE", "http://localhost:8180/realms/polyglot-bank"), "/"),
+			ClientID:     envconfig.String("OIDC_CLIENT_ID", "pb-gateway"),
 			ClientSecret: os.Getenv("OIDC_CLIENT_SECRET"),
-			APIAudience:  getEnv("OIDC_API_AUDIENCE", "polyglot-bank-api"),
+			APIAudience:  envconfig.String("OIDC_API_AUDIENCE", "polyglot-bank-api"),
 		},
-		AppBaseURL:     strings.TrimRight(getEnv("APP_BASE_URL", "http://localhost:5173"), "/"),
-		ValkeyAddr:     getEnv("VALKEY_ADDR", "localhost:6379"),
+		AppBaseURL:     strings.TrimRight(envconfig.String("APP_BASE_URL", "http://localhost:5173"), "/"),
+		ValkeyAddr:     envconfig.String("VALKEY_ADDR", "localhost:6379"),
 		ValkeyPassword: os.Getenv("VALKEY_PASSWORD"),
 		SessionSecret:  os.Getenv("SESSION_SECRET"),
 		Upstreams: Upstreams{
-			Customer: strings.TrimRight(getEnv("UPSTREAM_CUSTOMER", "http://localhost:8081"), "/"),
-			Ledger:   strings.TrimRight(getEnv("UPSTREAM_LEDGER", "http://localhost:8083"), "/"),
+			Customer: strings.TrimRight(envconfig.String("UPSTREAM_CUSTOMER", "http://localhost:8081"), "/"),
+			Ledger:   strings.TrimRight(envconfig.String("UPSTREAM_LEDGER", "http://localhost:8083"), "/"),
 		},
 	}
-	cfg.OIDC.InternalBase = strings.TrimRight(getEnv("OIDC_INTERNAL_BASE", cfg.OIDC.PublicBase), "/")
+	cfg.OIDC.InternalBase = strings.TrimRight(envconfig.String("OIDC_INTERNAL_BASE", cfg.OIDC.PublicBase), "/")
 
 	var err error
-	durations := []struct {
-		key      string
-		fallback time.Duration
-		dst      *time.Duration
-	}{
-		{"SHUTDOWN_TIMEOUT", 15 * time.Second, &cfg.ShutdownTimeout},
-		{"HTTP_READ_TIMEOUT", 10 * time.Second, &cfg.ReadTimeout},
-		{"HTTP_WRITE_TIMEOUT", 15 * time.Second, &cfg.WriteTimeout},
-		{"HTTP_IDLE_TIMEOUT", 60 * time.Second, &cfg.IdleTimeout},
-		{"SESSION_IDLE_TTL", 30 * time.Minute, &cfg.SessionIdleTTL},
-	}
-	for _, d := range durations {
-		if *d.dst, err = durationEnv(d.key, d.fallback); err != nil {
-			return Config{}, err
-		}
-	}
-	if cfg.TrustProxyHeaders, err = boolEnv("TRUST_PROXY_HEADERS", false); err != nil {
+	if cfg.HTTP, err = envconfig.LoadHTTP(":8080"); err != nil {
 		return Config{}, err
 	}
-	if cfg.RateLimitPerMin, err = intEnv("RATE_LIMIT_PER_MINUTE", 120); err != nil {
+	if cfg.SessionIdleTTL, err = envconfig.Duration("SESSION_IDLE_TTL", 30*time.Minute); err != nil {
 		return Config{}, err
 	}
-	if cfg.AuthRateLimitMin, err = intEnv("AUTH_RATE_LIMIT_PER_MINUTE", 20); err != nil {
+	if cfg.TrustProxyHeaders, err = envconfig.Bool("TRUST_PROXY_HEADERS", false); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitPerMin, err = envconfig.Int("RATE_LIMIT_PER_MINUTE", 120); err != nil {
+		return Config{}, err
+	}
+	if cfg.AuthRateLimitMin, err = envconfig.Int("AUTH_RATE_LIMIT_PER_MINUTE", 20); err != nil {
 		return Config{}, err
 	}
 	return cfg, cfg.validate()
@@ -145,56 +129,4 @@ func (c Config) validate() error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func getEnv(key, fallback string) string {
-	if v, ok := os.LookupEnv(key); ok && v != "" {
-		return v
-	}
-	return fallback
-}
-
-func boolEnv(key string, fallback bool) (bool, error) {
-	raw, ok := os.LookupEnv(key)
-	if !ok || raw == "" {
-		return fallback, nil
-	}
-	v, err := strconv.ParseBool(raw)
-	if err != nil {
-		return false, fmt.Errorf("config: %s=%q is not a boolean", key, raw)
-	}
-	return v, nil
-}
-
-func intEnv(key string, fallback int) (int, error) {
-	raw, ok := os.LookupEnv(key)
-	if !ok || raw == "" {
-		return fallback, nil
-	}
-	v, err := strconv.Atoi(raw)
-	if err != nil || v <= 0 {
-		return 0, fmt.Errorf("config: %s=%q must be a positive integer", key, raw)
-	}
-	return v, nil
-}
-
-func durationEnv(key string, fallback time.Duration) (time.Duration, error) {
-	raw, ok := os.LookupEnv(key)
-	if !ok || raw == "" {
-		return fallback, nil
-	}
-	if secs, err := strconv.Atoi(raw); err == nil {
-		if secs <= 0 {
-			return 0, fmt.Errorf("config: %s must be positive", key)
-		}
-		return time.Duration(secs) * time.Second, nil
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil {
-		return 0, fmt.Errorf("config: %s=%q is not a duration: %w", key, raw, err)
-	}
-	if d <= 0 {
-		return 0, fmt.Errorf("config: %s must be positive", key)
-	}
-	return d, nil
 }

@@ -1,36 +1,23 @@
-// Package httpx holds response helpers shared by the gateway's handlers.
+// Package httpx holds the gateway-specific response helpers: rate-limit headers and client IPs.
+// Generic responses (JSON, RFC 9457 problems) come from the shared httpserver package.
 package httpx
 
 import (
-	"encoding/json"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/seadmustafa/polyglot-bank/libs/go-platform/httpserver"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/ratelimit"
 )
 
-// RequestIDHeader carries the correlation id end to end.
-const RequestIDHeader = "X-Request-Id"
-
-// WriteJSON writes body as JSON with the given status.
-func WriteJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-// WriteProblem answers with an RFC 9457 problem document. Details never carry internal errors.
-func WriteProblem(w http.ResponseWriter, r *http.Request, status int, title, detail string) {
-	body := map[string]any{"type": "about:blank", "title": title, "status": status, "detail": detail}
-	if id := r.Header.Get(RequestIDHeader); id != "" {
-		body["requestId"] = id
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
+// WriteJSON and WriteProblem are the shared implementations, re-exported for the gateway's
+// packages.
+var (
+	WriteJSON    = httpserver.WriteJSON
+	WriteProblem = httpserver.WriteProblem
+)
 
 // SetRateLimitHeaders reports the caller's budget, as the API contract requires.
 func SetRateLimitHeaders(w http.ResponseWriter, r ratelimit.Result) {
