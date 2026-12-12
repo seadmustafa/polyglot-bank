@@ -7,8 +7,11 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    // The gateway is the only backend the browser talks to.
-    proxy: { '/api': { target: 'http://localhost:8080', changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, '') } },
+    // The gateway is the only backend the browser talks to; same paths as nginx in production.
+    proxy: {
+      '/auth': { target: 'http://localhost:8080' },
+      '/v1': { target: 'http://localhost:8080' },
+    },
   },
   build: { sourcemap: false },
   test: {

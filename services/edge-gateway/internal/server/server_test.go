@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,7 +12,7 @@ import (
 )
 
 func newTestServer() *Server {
-	return New(Info{Service: "edge-gateway", Version: "test"}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	return New(Info{Service: "edge-gateway", Version: "test"}, slog.New(slog.NewJSONHandler(io.Discard, nil)), Options{})
 }
 
 func TestLivenessIsAlwaysUp(t *testing.T) {
@@ -101,5 +103,30 @@ func TestRequestIDIsReplacedWhenMalicious(t *testing.T) {
 	got := rec.Header().Get(RequestIDHeader)
 	if got == "" || got == "bad\nvalue<script>" || !validRequestID.MatchString(got) {
 		t.Fatalf("request id not sanitised: %q", got)
+	}
+}
+
+func TestReadinessFailsWhenADependencyIsDown(t *testing.T) {
+	s := New(Info{}, slog.New(slog.NewJSONHandler(io.Discard, nil)), Options{
+		Ready: func(context.Context) error { return errors.New("valkey down") },
+	})
+	s.SetReady(true)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+}
+
+func TestFeatureRoutesAreMounted(t *testing.T) {
+	s := New(Info{}, slog.New(slog.NewJSONHandler(io.Discard, nil)), Options{
+		Routes: func(mux *http.ServeMux) {
+			mux.HandleFunc("GET /feature", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+		},
+	})
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/feature", nil))
+	if rec.Code != http.StatusTeapot {
+		t.Fatalf("status = %d", rec.Code)
 	}
 }

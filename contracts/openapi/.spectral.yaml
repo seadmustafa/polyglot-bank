@@ -5,3 +5,13 @@ rules:
   # The browser reaches the API same-origin through the gateway; CORS is deliberately not enabled,
   # so no Access-Control-Allow-Origin header is (or should be) sent.
   owasp:api8:2023-define-cors-origin: off
+overrides:
+  # Sign-in endpoints run before a session exists, and the session probe answers 200 with
+  # authenticated=false rather than 401, so the web app can render the signed-out page.
+  - files:
+      - "public-api.v1.yaml#/paths/~1auth~1login"
+      - "public-api.v1.yaml#/paths/~1auth~1callback"
+      - "public-api.v1.yaml#/paths/~1auth~1session"
+    rules:
+      owasp:api2:2023-read-restricted: off
+      owasp:api8:2023-define-error-responses-401: off

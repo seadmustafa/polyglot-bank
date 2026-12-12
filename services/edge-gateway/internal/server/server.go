@@ -2,18 +2,20 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"sync/atomic"
 	"time"
+
+	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/httpx"
 )
 
 // RequestIDHeader carries the correlation id end to end.
-const RequestIDHeader = "X-Request-Id"
+const RequestIDHeader = httpx.RequestIDHeader
 
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9\-]{8,64}$`)
 
@@ -23,16 +25,25 @@ type Info struct {
 	Version string `json:"version"`
 }
 
+// Options plug feature routes and readiness checks into the server.
+type Options struct {
+	// Routes registers feature handlers (auth, proxy) on the shared mux.
+	Routes func(mux *http.ServeMux)
+	// Ready reports whether dependencies (Valkey) can serve traffic.
+	Ready func(ctx context.Context) error
+}
+
 // Server owns the handler tree and the readiness flag.
 type Server struct {
 	info   Info
 	logger *slog.Logger
+	opts   Options
 	ready  atomic.Bool
 }
 
 // New returns a server that starts in the not-ready state.
-func New(info Info, logger *slog.Logger) *Server {
-	return &Server{info: info, logger: logger}
+func New(info Info, logger *slog.Logger, opts Options) *Server {
+	return &Server{info: info, logger: logger, opts: opts}
 }
 
 // SetReady flips readiness; the orchestrator stops routing traffic while it is false.
@@ -44,29 +55,39 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health/live", s.live)
 	mux.HandleFunc("GET /health/ready", s.readyz)
 	mux.HandleFunc("GET /info", s.infoHandler)
-	mux.HandleFunc("/", notFound)
+	if s.opts.Routes != nil {
+		s.opts.Routes(mux)
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteProblem(w, r, http.StatusNotFound, "Not Found", "No route matches this request.")
+	})
 
 	return s.requestID(s.accessLog(securityHeaders(mux)))
 }
 
 func (s *Server) live(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "UP"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "UP"})
 }
 
-func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	if !s.ready.Load() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "DOWN"})
+		httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "DOWN"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "UP"})
+	if s.opts.Ready != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := s.opts.Ready(ctx); err != nil {
+			s.logger.WarnContext(r.Context(), "not ready", slog.String("error", err.Error()))
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "DOWN"})
+			return
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "UP"})
 }
 
 func (s *Server) infoHandler(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.info)
-}
-
-func notFound(w http.ResponseWriter, _ *http.Request) {
-	writeProblem(w, http.StatusNotFound, "Not Found", "No route matches this request.")
+	httpx.WriteJSON(w, http.StatusOK, s.info)
 }
 
 // securityHeaders applies defensive headers to every response, API and error alike.
@@ -109,7 +130,10 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
-// accessLog writes one structured line per request; it never logs bodies or tokens.
+// Unwrap lets http.ResponseController reach the underlying writer (flushing, deadlines).
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// accessLog writes one structured line per request; it never logs bodies, queries or tokens.
 func (s *Server) accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -131,22 +155,4 @@ func newRequestID() string {
 		return "0000000000000000"
 	}
 	return hex.EncodeToString(b)
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-// writeProblem answers with an RFC 9457 problem document.
-func writeProblem(w http.ResponseWriter, status int, title, detail string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"type":   "about:blank",
-		"title":  title,
-		"status": status,
-		"detail": detail,
-	})
 }

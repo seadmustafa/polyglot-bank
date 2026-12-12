@@ -1,0 +1,63 @@
+import { expect, test } from '@playwright/test'
+import { createUser } from '../keycloak'
+
+test('a new customer signs in, verifies identity, opens an account and signs out', async ({ page }) => {
+  const user = await createUser('journey')
+
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Sign in' }).click()
+
+  // Keycloak's login page
+  await expect(page).toHaveURL(/localhost:8180\/realms\/polyglot-bank\//)
+  await page.locator('#username').fill(user.username)
+  await page.locator('#password').fill(user.password)
+  await page.locator('#kc-login').click()
+
+  // Back in the app with a session; every new user gets the customer role by default.
+  await expect(page.getByText('Signed in as')).toBeVisible()
+  const session = await (await page.request.get('/auth/session')).json()
+  expect(session.user.roles).toContain('customer')
+  await expect(page.getByTestId('kyc-status')).toHaveText('Awaiting documents')
+  await expect(page.getByText('Verify your identity to open an account.')).toBeVisible()
+
+  await page.getByLabel('Identity document').selectOption('PASSPORT')
+  await page.getByRole('button', { name: 'Verify my identity' }).click()
+  await expect(page.getByTestId('kyc-status')).toHaveText('Verified')
+
+  await page.getByLabel('Currency').selectOption('TRY')
+  await page.getByRole('button', { name: 'Open account' }).click()
+  const row = page.getByRole('row', { name: /^TR\d\d 0099/ })
+  await expect(row).toBeVisible()
+  await expect(row).toContainText('ACTIVE')
+  await expect(row).toContainText('0.00')
+
+  // A reload keeps the session (httpOnly cookie) and the account.
+  await page.reload()
+  await expect(page.getByRole('row', { name: /^TR\d\d 0099/ })).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible()
+})
+
+test('the API refuses callers without a session or without the CSRF token', async ({ page, request }) => {
+  const anonymous = await request.get('/v1/accounts')
+  expect(anonymous.status()).toBe(401)
+  expect(anonymous.headers()['content-type']).toContain('application/problem+json')
+
+  const user = await createUser('csrf')
+  await page.goto('/auth/login?returnTo=/')
+  await page.locator('#username').fill(user.username)
+  await page.locator('#password').fill(user.password)
+  await page.locator('#kc-login').click()
+  await expect(page.getByText('Signed in as')).toBeVisible()
+
+  // Same browser session, but a forged request without the CSRF token.
+  const forged = await page.request.post('/v1/accounts', {
+    headers: { 'Idempotency-Key': crypto.randomUUID() },
+    data: { currency: 'TRY' },
+  })
+  expect(forged.status()).toBe(403)
+
+  // Session cookie is httpOnly: page scripts cannot read it.
+  expect(await page.evaluate(() => document.cookie)).not.toContain('pb_session')
+})

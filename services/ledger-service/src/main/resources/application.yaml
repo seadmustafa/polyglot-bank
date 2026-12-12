@@ -4,6 +4,25 @@ spring:
   threads:
     virtual:
       enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/ledger_db}
+    username: ${DB_USERNAME:ledger_svc}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+  flyway:
+    locations: classpath:db/migration
+  mvc:
+    problemdetails:
+      enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Keys come from the internal Keycloak URL; the issuer is the public one in the token.
+          issuer-uri: ${OIDC_ISSUER:http://localhost:8180/realms/polyglot-bank}
+          jwk-set-uri: ${OIDC_JWKS_URI:http://localhost:8180/realms/polyglot-bank/protocol/openid-connect/certs}
+          audiences: ${OIDC_AUDIENCE:polyglot-bank-api}
 
 server:
   port: ${PORT:8083}
@@ -30,3 +49,11 @@ logging:
   structured:
     format:
       console: ecs
+
+polyglot-bank:
+  customer-service:
+    base-url: ${CUSTOMER_SERVICE_URL:http://localhost:8081}
+    connect-timeout: 1s
+    read-timeout: 2s
+  accounts:
+    max-open-per-customer: 4
