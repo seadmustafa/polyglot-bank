@@ -1,15 +1,36 @@
 #!/usr/bin/env python3
 """Register every event and command Avro schema using its record fullname as the subject."""
 
+import http.client
 import json
 import os
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import SplitResult, quote, urlsplit
+
+
+def registry_url_parts(registry: str) -> tuple[SplitResult, int | None]:
+    try:
+        parsed = urlsplit(registry)
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("SCHEMA_REGISTRY_URL must be a valid absolute HTTP(S) URL") from error
+
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("SCHEMA_REGISTRY_URL must be a valid absolute HTTP(S) URL")
+
+    return parsed, port
 
 
 def main() -> None:
     registry = os.environ.get("SCHEMA_REGISTRY_URL", "http://schema-registry:8081").rstrip("/")
+    parsed_registry, registry_port = registry_url_parts(registry)
     schemas = sorted(Path("/schemas").rglob("*.avsc"))
     if not schemas:
         raise RuntimeError("no Avro schemas were mounted")
@@ -20,16 +41,29 @@ def main() -> None:
         payload = json.dumps(
             {"schemaType": "AVRO", "schema": json.dumps(schema, separators=(",", ":"))}
         ).encode()
-        request = Request(
-            f"{registry}/subjects/{subject}/versions",
-            data=payload,
-            headers={"Content-Type": "application/vnd.schemaregistry.v1+json"},
-            method="POST",
+        endpoint = (
+            f"{parsed_registry.path.rstrip('/')}/subjects/"
+            f"{quote(subject, safe='')}/versions"
         )
+        connection_class = (
+            http.client.HTTPSConnection
+            if parsed_registry.scheme == "https"
+            else http.client.HTTPConnection
+        )
+        connection = connection_class(parsed_registry.hostname, registry_port, timeout=10)
         try:
-            with urlopen(request, timeout=10) as response:
+            with connection:
+                connection.request(
+                    "POST",
+                    endpoint,
+                    body=payload,
+                    headers={"Content-Type": "application/vnd.schemaregistry.v1+json"},
+                )
+                response = connection.getresponse()
+                if not 200 <= response.status < 300:
+                    raise RuntimeError(f"schema registry returned HTTP {response.status}")
                 response.read()
-        except (HTTPError, URLError, TimeoutError) as error:
+        except (http.client.HTTPException, OSError, TimeoutError) as error:
             raise RuntimeError(f"could not register Avro schema subject {subject}") from error
         print(f"registered {subject}")
 
