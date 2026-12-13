@@ -4,6 +4,22 @@ spring:
   threads:
     virtual:
       enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/payment_db}
+    username: ${DB_USERNAME:payment_svc}
+    password: ${DB_PASSWORD:}
+  flyway:
+    locations: classpath:db/migration
+  mvc:
+    problemdetails:
+      enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER:http://localhost:8180/realms/polyglot-bank}
+          jwk-set-uri: ${OIDC_JWKS_URI:http://localhost:8180/realms/polyglot-bank/protocol/openid-connect/certs}
+          audiences: ${OIDC_AUDIENCE:polyglot-bank-api}
 
 server:
   port: ${PORT:8082}
@@ -30,3 +46,15 @@ logging:
   structured:
     format:
       console: ecs
+
+polyglot-bank:
+  ledger-service:
+    base-url: ${LEDGER_SERVICE_URL:http://localhost:8083}
+  customer-service:
+    base-url: ${CUSTOMER_SERVICE_URL:http://localhost:8081}
+  fraud:
+    host: ${FRAUD_SERVICE_HOST:localhost}
+    port: ${FRAUD_SERVICE_PORT:9090}
+    deadline: 50ms
+    fallback-max-try: ${FRAUD_FALLBACK_MAX_TRY:1000}
+    fallback-max-eur: ${FRAUD_FALLBACK_MAX_EUR:100}

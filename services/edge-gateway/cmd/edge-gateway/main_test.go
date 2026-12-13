@@ -16,8 +16,12 @@ func TestRunRejectsMissingSecrets(t *testing.T) {
 }
 
 func TestUpstreamRoutes(t *testing.T) {
-	routes, err := upstreamRoutes(config.Upstreams{Customer: "http://customer:8081", Ledger: "http://ledger:8083"})
-	if err != nil || len(routes) != 2 || routes[0].Prefix != "/v1/me" || routes[1].Upstream.Host != "ledger:8083" {
+	routes, err := upstreamRoutes(config.Upstreams{
+		Customer: "http://customer:8081",
+		Ledger:   "http://ledger:8083",
+		Payment:  "http://payment:8082",
+	})
+	if err != nil || len(routes) != 3 || routes[0].Prefix != "/v1/me" || routes[1].Upstream.Host != "ledger:8083" || routes[2].Upstream.Host != "payment:8082" {
 		t.Fatalf("routes = %+v, %v", routes, err)
 	}
 }

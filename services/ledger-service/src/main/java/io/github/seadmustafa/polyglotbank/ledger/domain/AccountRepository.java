@@ -15,5 +15,7 @@ public interface AccountRepository {
 
   Optional<Account> findByIdAndOwner(UUID id, String ownerSubject);
 
+  Balances balances(UUID accountId);
+
   int countOpenByOwner(String ownerSubject);
 }

@@ -22,6 +22,8 @@ up-all: ## Start the infrastructure and every service (web app on http://localho
 
 init: ## Create Kafka topics and the Vault transit key (idempotent)
 	$(COMPOSE) run --rm kafka-init
+	$(COMPOSE) run --rm schema-registry-init
+	$(COMPOSE) run --rm kafka-connect-init
 	$(COMPOSE) run --rm vault-init
 
 down: ## Stop everything, keep data

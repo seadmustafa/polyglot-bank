@@ -66,6 +66,7 @@ func (o OIDC) JWKSURL() string { return o.InternalBase + "/protocol/openid-conne
 type Upstreams struct {
 	Customer string
 	Ledger   string
+	Payment  string
 }
 
 // Load reads the configuration from environment variables and applies safe defaults.
@@ -85,6 +86,7 @@ func Load() (Config, error) {
 		Upstreams: Upstreams{
 			Customer: strings.TrimRight(envconfig.String("UPSTREAM_CUSTOMER", "http://localhost:8081"), "/"),
 			Ledger:   strings.TrimRight(envconfig.String("UPSTREAM_LEDGER", "http://localhost:8083"), "/"),
+			Payment:  strings.TrimRight(envconfig.String("UPSTREAM_PAYMENT", "http://localhost:8082"), "/"),
 		},
 	}
 	cfg.OIDC.InternalBase = strings.TrimRight(envconfig.String("OIDC_INTERNAL_BASE", cfg.OIDC.PublicBase), "/")
@@ -122,6 +124,7 @@ func (c Config) validate() error {
 		"APP_BASE_URL":       c.AppBaseURL,
 		"UPSTREAM_CUSTOMER":  c.Upstreams.Customer,
 		"UPSTREAM_LEDGER":    c.Upstreams.Ledger,
+		"UPSTREAM_PAYMENT":   c.Upstreams.Payment,
 	} {
 		u, err := url.Parse(raw)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

@@ -125,6 +125,18 @@ services:
       timeout: 5s
       retries: 20
 
+  schema-registry-init:
+    image: python:3.13-slim
+    depends_on:
+      schema-registry: { condition: service_healthy }
+    environment:
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+    volumes:
+      - ../../contracts/avro:/schemas:ro
+      - ../kafka/register-avro-schemas.py:/scripts/register-avro-schemas.py:ro
+    entrypoint: ["python", "/scripts/register-avro-schemas.py"]
+    restart: "no"
+
   kafka-connect:
     <<: *restart
     image: quay.io/debezium/connect:3.7.1.Final
@@ -146,6 +158,18 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
+
+  kafka-connect-init:
+    image: curlimages/curl:8.14.1
+    depends_on:
+      kafka-connect: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/scripts/register-outbox-connectors.sh"]
+    environment:
+      CONNECT_URL: http://kafka-connect:8083
+      DEBEZIUM_DB_PASSWORD: ${DEBEZIUM_DB_PASSWORD:?run make env}
+    volumes:
+      - ../kafka/register-outbox-connectors.sh:/scripts/register-outbox-connectors.sh:ro
+    restart: "no"
 
   # ---------- identity and secrets ----------
   keycloak:
@@ -241,6 +265,7 @@ services:
       TRUST_PROXY_HEADERS: "true"
       UPSTREAM_CUSTOMER: http://customer-service:8081
       UPSTREAM_LEDGER: http://ledger-service:8083
+      UPSTREAM_PAYMENT: http://payment-service:8082
     ports: ["127.0.0.1:8080:8080"]
 
   customer-service:
@@ -261,9 +286,21 @@ services:
   payment-service:
     <<: *app
     build: { context: ../.., dockerfile: services/payment-service/Dockerfile }
+    depends_on:
+      postgres: { condition: service_healthy }
+      fraud-service: { condition: service_started }
     environment:
       <<: *app-env
       PORT: "8082"
+      DB_URL: jdbc:postgresql://postgres:5432/payment_db
+      DB_USERNAME: payment_svc
+      DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      OIDC_ISSUER: http://localhost:8180/realms/polyglot-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/certs
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      LEDGER_SERVICE_URL: http://ledger-service:8083
+      FRAUD_SERVICE_HOST: fraud-service
+      FRAUD_SERVICE_PORT: "9090"
     ports: ["127.0.0.1:8082:8082"]
 
   ledger-service:
@@ -284,11 +321,12 @@ services:
 
   fraud-service:
     <<: *app
-    build: { context: ../../services/fraud-service }
+    build: { context: ../.., dockerfile: services/fraud-service/Dockerfile }
     environment:
       <<: *app-env
       LISTEN_ADDR: "0.0.0.0:8084"
-    ports: ["127.0.0.1:8084:8084"]
+      GRPC_LISTEN_ADDR: "0.0.0.0:9090"
+    ports: ["127.0.0.1:8084:8084", "127.0.0.1:9090:9090"]
 
   insights-service:
     <<: *app

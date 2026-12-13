@@ -3,6 +3,7 @@ import { problemMessage } from '../api/client'
 import { useAccounts, useLogout, useProfile } from '../api/hooks'
 import { AccountsCard } from './AccountsCard'
 import { ProfileCard } from './ProfileCard'
+import { TransfersCard } from './TransfersCard'
 
 export function Dashboard({ session }: { session: SessionState }) {
   const profile = useProfile(true)
@@ -33,7 +34,14 @@ export function Dashboard({ session }: { session: SessionState }) {
           {problemMessage(accounts.error)}
         </p>
       )}
-      {accounts.data && <AccountsCard accounts={accounts.data} canOpen={profile.data?.kycStatus === 'APPROVED'} />}
+      {accounts.data && (
+        <>
+          <AccountsCard accounts={accounts.data} canOpen={profile.data?.kycStatus === 'APPROVED'} />
+          {profile.data?.kycStatus === 'APPROVED' && accounts.data.length > 0 && (
+            <TransfersCard accounts={accounts.data} />
+          )}
+        </>
+      )}
     </>
   )
 }

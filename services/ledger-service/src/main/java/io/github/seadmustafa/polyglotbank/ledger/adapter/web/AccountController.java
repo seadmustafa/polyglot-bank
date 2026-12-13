@@ -4,11 +4,13 @@ import io.github.seadmustafa.polyglotbank.ledger.application.AccountService;
 import io.github.seadmustafa.polyglotbank.ledger.application.AccountService.AccountView;
 import io.github.seadmustafa.polyglotbank.ledger.application.AccountService.OpenAccount;
 import io.github.seadmustafa.polyglotbank.ledger.application.AccountService.Opened;
+import io.github.seadmustafa.polyglotbank.ledger.application.FundingService;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Account;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Balances;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import java.net.URI;
 import java.time.Instant;
@@ -33,13 +35,19 @@ import org.springframework.web.server.ResponseStatusException;
 class AccountController {
 
   private final AccountService accounts;
+  private final FundingService funding;
 
-  AccountController(AccountService accounts) {
+  AccountController(AccountService accounts, FundingService funding) {
     this.accounts = accounts;
+    this.funding = funding;
   }
 
   /** Request body of POST /v1/accounts. */
   record OpenAccountRequest(@NotNull CurrencyCode currency) {}
+
+  record DepositRequest(
+      @NotBlank @Pattern(regexp = "^[0-9]{1,15}(\\.[0-9]{1,4})?$") String amount,
+      @NotNull CurrencyCode currency) {}
 
   /** Currencies the bank offers. */
   enum CurrencyCode {
@@ -110,5 +118,23 @@ class AccountController {
     return ResponseEntity.created(URI.create("/v1/accounts/" + opened.account().id()))
         .header("Idempotent-Replayed", Boolean.toString(opened.replayed()))
         .body(response);
+  }
+
+  @PostMapping("/{accountId}/deposits")
+  ResponseEntity<AccountResponse> deposit(
+      JwtAuthenticationToken auth,
+      @PathVariable UUID accountId,
+      @RequestHeader("Idempotency-Key") @Pattern(regexp = "^[A-Za-z0-9_-]{16,64}$") String idempotencyKey,
+      @Valid @RequestBody DepositRequest body) {
+    var funded =
+        funding.fund(
+            new FundingService.Fund(
+                auth.getName(),
+                accountId,
+                idempotencyKey,
+                Money.of(body.amount(), body.currency().name())));
+    return ResponseEntity.created(URI.create("/v1/accounts/" + accountId))
+        .header("Idempotent-Replayed", Boolean.toString(funded.replayed()))
+        .body(AccountResponse.of(funded.account(), funded.balances()));
   }
 }

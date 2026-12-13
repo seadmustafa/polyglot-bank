@@ -20,7 +20,8 @@ a.button, button {
 button.secondary { background: transparent; color: inherit; border: 1px solid currentColor; margin: 0; }
 button:disabled { opacity: 0.6; cursor: progress; }
 label { display: block; margin-top: 0.75rem; font-weight: 600; }
-select { margin-top: 0.25rem; padding: 0.4rem; font: inherit; }
+input, select { box-sizing: border-box; max-width: 100%; margin-top: 0.25rem; padding: 0.4rem; font: inherit; }
+input { width: 100%; }
 table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
 th, td { text-align: left; padding: 0.4rem 0.25rem; border-bottom: 1px solid #dde1e6; }
 .number { text-align: right; font-variant-numeric: tabular-nums; }

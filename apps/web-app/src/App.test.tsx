@@ -9,6 +9,7 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
   const state = {
     kycStatus,
     accounts: [] as Record<string, unknown>[],
+    transfers: [] as Record<string, unknown>[],
     requests: [] as Request[],
   }
   const json = (status: number, body: unknown, type = 'application/json') =>
@@ -45,9 +46,10 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
     if (path === '/v1/accounts' && req.method === 'GET') return json(200, { items: state.accounts })
     if (path === '/v1/accounts' && req.method === 'POST') {
       const body = (await req.json()) as { currency: string }
+      const accountNumber = state.accounts.length + 1
       const account = {
-        accountId: '22222222-2222-4222-8222-222222222222',
-        iban: 'TR970099900000001000000001',
+        accountId: `22222222-2222-4222-8222-${String(accountNumber).padStart(12, '0')}`,
+        iban: `TR97009990000000100000000${accountNumber}`,
         currency: body.currency,
         status: 'ACTIVE',
         availableBalance: { amount: '0.0000', currency: body.currency },
@@ -56,6 +58,42 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
       }
       state.accounts.push(account)
       return json(201, account)
+    }
+    const depositMatch = path.match(/^\/v1\/accounts\/([^/]+)\/deposits$/)
+    if (depositMatch && req.method === 'POST') {
+      const body = (await req.json()) as { amount: string }
+      const account = state.accounts.find((item) => item.accountId === depositMatch[1])
+      if (!account) return json(404, { title: 'Not Found', status: 404 }, 'application/problem+json')
+      const balance = Number.parseFloat(String((account.availableBalance as { amount: string }).amount))
+      const amount = Number.parseFloat(body.amount)
+      const updatedBalance = (balance + amount).toFixed(4)
+      account.availableBalance = { amount: updatedBalance, currency: account.currency }
+      account.bookedBalance = { amount: updatedBalance, currency: account.currency }
+      return json(201, account)
+    }
+    if (path === '/v1/transfers' && req.method === 'GET') return json(200, { items: state.transfers })
+    if (path === '/v1/transfers' && req.method === 'POST') {
+      const body = (await req.json()) as {
+        sourceAccountId: string
+        destinationIban: string
+        amount: { amount: string; currency: string }
+        reference?: string
+      }
+      const now = new Date().toISOString()
+      const transfer = {
+        transferId: crypto.randomUUID(),
+        ...body,
+        state: 'COMPLETED',
+        createdAt: now,
+        updatedAt: now,
+      }
+      state.transfers.unshift(transfer)
+      return json(202, transfer)
+    }
+    const transferMatch = path.match(/^\/v1\/transfers\/([^/]+)$/)
+    if (transferMatch && req.method === 'GET') {
+      const transfer = state.transfers.find((item) => item.transferId === transferMatch[1])
+      return transfer ? json(200, transfer) : json(404, { title: 'Not Found', status: 404 }, 'application/problem+json')
     }
     if (path === '/auth/logout') return json(200, { logoutUrl: 'http://idp.test/logout' })
     return json(404, { title: 'Not Found', status: 404 }, 'application/problem+json')
@@ -100,6 +138,37 @@ describe('signed in', () => {
     const open = state.requests.find((r) => r.method === 'POST' && r.url.endsWith('/v1/accounts'))
     expect(open?.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
     expect(open?.headers.get('X-CSRF-Token')).toBe('csrf-123')
+  })
+
+  it('funds accounts, sends a transfer, and shows its status and history', async () => {
+    const user = userEvent.setup()
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    render(<App fetchImpl={fetchImpl} />)
+
+    await user.click(await screen.findByRole('button', { name: 'Open account' }))
+    await screen.findByRole('row', { name: /TR97 0099/ })
+    await user.click(screen.getByRole('button', { name: 'Open account' }))
+    await waitFor(() => expect(state.accounts).toHaveLength(2))
+
+    const firstAccount = state.accounts.at(0)
+    const secondAccount = state.accounts.at(1)
+    const depositAmount = screen.getAllByLabelText(/Add demo funds to/).at(0)
+    const depositButton = screen.getAllByRole('button', { name: 'Add demo funds' }).at(0)
+    if (!firstAccount || !secondAccount || !depositAmount || !depositButton) {
+      throw new Error('The opened accounts and deposit controls should be present.')
+    }
+    await user.type(depositAmount, '50.00')
+    await user.click(depositButton)
+    await waitFor(() => expect((firstAccount.availableBalance as { amount: string }).amount).toBe('50.0000'))
+
+    await user.selectOptions(screen.getByLabelText('From account'), String(firstAccount.accountId))
+    await user.type(screen.getByLabelText('Destination IBAN'), String(secondAccount.iban))
+    await user.type(screen.getByLabelText(/Amount/), '20.00')
+    await user.click(screen.getByRole('button', { name: 'Send transfer' }))
+
+    expect(await screen.findByText(/Transfer .* is COMPLETED/)).toBeInTheDocument()
+    expect(await screen.findByRole('row', { name: /COMPLETED/ })).toBeInTheDocument()
+    expect(state.transfers).toHaveLength(1)
   })
 
   it('signs out by navigating to the identity provider logout', async () => {

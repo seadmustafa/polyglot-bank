@@ -1,16 +1,18 @@
 # syntax=docker/dockerfile:1
 FROM rust:1-slim-trixie AS build
-WORKDIR /src
+WORKDIR /src/services/fraud-service
 # Cache dependencies separately from the source.
-COPY Cargo.toml Cargo.lock ./
+COPY services/fraud-service/Cargo.toml services/fraud-service/Cargo.lock ./
+COPY services/fraud-service/build.rs ./
+COPY contracts/proto /src/contracts/proto
 RUN mkdir src && echo "fn main() {}" > src/main.rs && touch src/lib.rs \
     && cargo build --release --locked && rm -rf src
-COPY src ./src
+COPY services/fraud-service/src ./src
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 # Distroless with glibc, non-root, no shell.
 FROM gcr.io/distroless/cc-debian13:nonroot
-COPY --from=build /src/target/release/fraud-service /app
+COPY --from=build /src/services/fraud-service/target/release/fraud-service /app
 USER 65532:65532
-EXPOSE 8084
+EXPOSE 8084 9090
 ENTRYPOINT ["/app"]

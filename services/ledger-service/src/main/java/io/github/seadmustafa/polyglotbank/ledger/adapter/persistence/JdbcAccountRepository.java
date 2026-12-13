@@ -3,6 +3,7 @@ package io.github.seadmustafa.polyglotbank.ledger.adapter.persistence;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Account;
 import io.github.seadmustafa.polyglotbank.ledger.domain.AccountRepository;
 import io.github.seadmustafa.polyglotbank.ledger.domain.AccountStatus;
+import io.github.seadmustafa.polyglotbank.ledger.domain.Balances;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Iban;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
 import java.sql.ResultSet;
@@ -68,6 +69,30 @@ class JdbcAccountRepository implements AccountRepository {
         .param("owner", ownerSubject)
         .query(JdbcAccountRepository::map)
         .optional();
+  }
+
+  @Override
+  public Balances balances(UUID accountId) {
+    String currency =
+        jdbc.sql("SELECT currency FROM accounts WHERE id = :id")
+            .param("id", accountId)
+            .query(String.class)
+            .single();
+    var amounts =
+        jdbc.sql(
+                """
+                SELECT
+                  (SELECT COALESCE(SUM(CASE WHEN direction = 'CREDIT' THEN amount ELSE -amount END), 0)
+                   FROM journal_postings WHERE account_id = :id) AS booked,
+                  (SELECT COALESCE(SUM(amount), 0)
+                   FROM reservations WHERE account_id = :id AND status = 'ACTIVE') AS held
+                """)
+            .param("id", accountId)
+            .query((rs, row) -> new java.math.BigDecimal[] {rs.getBigDecimal("booked"), rs.getBigDecimal("held")})
+            .single();
+    Money booked = new Money(amounts[0], Currency.getInstance(currency));
+    Money available = booked.minus(new Money(amounts[1], Currency.getInstance(currency)));
+    return new Balances(available, booked);
   }
 
   @Override
