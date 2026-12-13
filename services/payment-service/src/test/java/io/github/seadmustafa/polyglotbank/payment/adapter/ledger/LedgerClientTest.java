@@ -79,7 +79,7 @@ class LedgerClientTest {
         .andExpect(header("Authorization", "Bearer service-token"))
         .andExpect(jsonPath("$.ownerSubject").value("owner-subject"))
         .andExpect(jsonPath("$.transferId").value(transfer.transferId().toString()))
-        .andExpect(jsonPath("$.amount").value("25.50"))
+        .andExpect(jsonPath("$.amount").value(transfer.amount().amount().toPlainString()))
         .andExpect(jsonPath("$.currency").value("TRY"))
         .andRespond(withSuccess(status("ACTIVE"), MediaType.APPLICATION_JSON));
     server

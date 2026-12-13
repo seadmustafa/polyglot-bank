@@ -304,7 +304,7 @@ services:
       FRAUD_SERVICE_PORT: "9090"
       SERVICE_CLIENT_ID: pb-payment
       PB_PAYMENT_CLIENT_SECRET: ${PB_PAYMENT_CLIENT_SECRET:?run make env}
-      SERVICE_TOKEN_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/token
+      OIDC_INTERNAL_BASE: http://keycloak:8080/realms/polyglot-bank
     ports: ["127.0.0.1:8082:8082"]
 
   ledger-service:
