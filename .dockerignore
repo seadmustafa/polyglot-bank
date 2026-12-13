@@ -1,4 +1,4 @@
-# Context for the JVM images, which build from the repository root.
+# Context for the JVM and Go images, which build from the repository root.
 .git
 .github
 .env

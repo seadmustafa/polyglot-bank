@@ -26,3 +26,9 @@ make lint-contracts                            # OpenAPI, Protobuf, Avro
 - **Money is never a float.** Amounts are decimal strings on the wire and exact decimals in code.
 - **No secrets in code**, tests or fixtures. Use `.env` locally and Vault in deployments.
 - **Decisions** that change the architecture get an ADR in `docs/adr/`.
+
+## SonarQube Cloud in a fork
+
+To turn on the quality gate in a fork or a copy: sign in at sonarcloud.io with GitHub, import the
+repository (free for public projects), create a token under **My Account → Security**, and save it
+as the `SONAR_TOKEN` repository secret. Without it the job skips the scan and says so.

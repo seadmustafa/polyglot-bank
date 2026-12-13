@@ -21,41 +21,41 @@ env:
 
 jobs:
   go:
-    name: Go (${{ matrix.service }})
+    name: Go (${{ matrix.module }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        service: [edge-gateway, notification-service]
+        module: [libs/go-platform, services/edge-gateway, services/notification-service]
     defaults:
       run:
-        working-directory: services/${{ matrix.service }}
+        working-directory: ${{ matrix.module }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: services/${{ matrix.service }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.mod
       - name: Format
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - name: Vet
         run: go vet ./...
       - name: Test with race detector and coverage
-        run: go test -race -covermode=atomic -coverpkg=./internal/... -coverprofile=coverage.out ./...
+        run: go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
       - name: Lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: latest
-          working-directory: services/${{ matrix.service }}
+          working-directory: ${{ matrix.module }}
       - name: Security scan (gosec)
         run: go run github.com/securego/gosec/v2/cmd/gosec@latest -quiet ./...
       - name: Known vulnerabilities (govulncheck)
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-go-${{ matrix.service }}
-          path: services/${{ matrix.service }}/coverage.out
+          name: coverage-go-${{ strategy.job-index }}
+          path: ${{ matrix.module }}/coverage.out
           retention-days: 3
 
   rust:
@@ -296,9 +296,13 @@ jobs:
     needs: [go, rust, python, web, jvm]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
+      # The token is exposed to the scanner step only, never to the other actions in this job.
+      - name: Is SonarQube Cloud configured?
+        id: sonar
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: echo "enabled=$([ -n "$SONAR_TOKEN" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # Sonar needs history to tell new code from old
@@ -308,9 +312,9 @@ jobs:
           path: .
       - name: Place coverage reports where sonar-project.properties expects them
         run: |
-          for svc in edge-gateway notification-service; do
-            mv "coverage-go-$svc/coverage.out" "services/$svc/coverage.out"
-          done
+          mv coverage-go-0/coverage.out libs/go-platform/coverage.out
+          mv coverage-go-1/coverage.out services/edge-gateway/coverage.out
+          mv coverage-go-2/coverage.out services/notification-service/coverage.out
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-rust
@@ -328,12 +332,13 @@ jobs:
           name: coverage-jvm
           path: services
       - name: Scan and enforce the quality gate
-        if: env.SONAR_TOKEN != ''
+        if: steps.sonar.outputs.enabled == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: https://sonarcloud.io
         with:
           args: -Dsonar.qualitygate.wait=true
       - name: Explain skipped scan
-        if: env.SONAR_TOKEN == ''
+        if: steps.sonar.outputs.enabled != 'true'
         run: echo "::notice::SONAR_TOKEN is not set; add it as a repository secret to enable SonarQube Cloud."

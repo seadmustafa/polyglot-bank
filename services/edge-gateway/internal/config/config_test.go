@@ -18,7 +18,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.ListenAddr != ":8080" || cfg.ShutdownTimeout != 15*time.Second || cfg.SessionIdleTTL != 30*time.Minute {
+	if cfg.HTTP.ListenAddr != ":8080" || cfg.HTTP.ShutdownTimeout != 15*time.Second || cfg.SessionIdleTTL != 30*time.Minute {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 	if cfg.OIDC.InternalBase != cfg.OIDC.PublicBase {
@@ -56,7 +56,7 @@ func TestLoadAcceptsSecondsAndDurations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.ShutdownTimeout != 5*time.Second || cfg.ReadTimeout != 750*time.Millisecond {
+	if cfg.HTTP.ShutdownTimeout != 5*time.Second || cfg.HTTP.ReadTimeout != 750*time.Millisecond {
 		t.Fatalf("parsed = %+v", cfg)
 	}
 }

@@ -21,7 +21,7 @@ updates:
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: gomod
-    directories: [/services/edge-gateway, /services/notification-service]
+    directories: [/libs/go-platform, /services/edge-gateway, /services/notification-service]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
 

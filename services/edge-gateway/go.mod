@@ -14,3 +14,7 @@ require (
 	go.uber.org/atomic v1.12.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )
+
+require github.com/seadmustafa/polyglot-bank/libs/go-platform v0.0.0
+
+replace github.com/seadmustafa/polyglot-bank/libs/go-platform => ../../libs/go-platform

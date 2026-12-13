@@ -1,0 +1,14 @@
+# Markdown style for README and docs. Checked by the docs workflow.
+config:
+  default: true
+  # Long lines are unavoidable in alt text, badge rows and deep links.
+  MD013: false
+  MD024:
+    siblings_only: true
+  MD033:
+    allowed_elements: [a, br, img, p, picture, source]
+globs:
+  - "*.md"
+  - "docs/**/*.md"
+ignores:
+  - "**/node_modules/**"
