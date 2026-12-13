@@ -1,0 +1,12 @@
+# Link check for README and docs (docs workflow).
+exclude = [
+  '^https?://localhost',
+  '^https?://127\.0\.0\.1',
+  # Badge images are rendered by their hosts and rate-limit CI runners.
+  '^https://img\.shields\.io/',
+  '^https://sonarcloud\.io/api/project_badges/',
+  '^https://github\.com/seadmustafa/polyglot-bank/actions/workflows/.*/badge\.svg',
+]
+max_retries = 3
+retry_wait_time = 5
+accept = ["200..=299", "429"]
