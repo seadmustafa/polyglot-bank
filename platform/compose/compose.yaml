@@ -303,6 +303,7 @@ services:
       FRAUD_SERVICE_HOST: fraud-service
       FRAUD_SERVICE_PORT: "9090"
       SERVICE_CLIENT_ID: pb-payment
+      # checkov:skip=CKV_SECRET_6: a reference to the git-ignored .env, not a secret value
       SERVICE_CLIENT_SECRET: ${PB_PAYMENT_CLIENT_SECRET}
       SERVICE_TOKEN_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/token
     ports: ["127.0.0.1:8082:8082"]

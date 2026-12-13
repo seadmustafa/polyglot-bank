@@ -51,20 +51,24 @@ def main() -> None:
             else http.client.HTTPConnection
         )
         connection = connection_class(parsed_registry.hostname, registry_port, timeout=10)
+        # http.client connections are not context managers; close explicitly.
         try:
-            with connection:
-                connection.request(
-                    "POST",
-                    endpoint,
-                    body=payload,
-                    headers={"Content-Type": "application/vnd.schemaregistry.v1+json"},
+            connection.request(
+                "POST",
+                endpoint,
+                body=payload,
+                headers={"Content-Type": "application/vnd.schemaregistry.v1+json"},
+            )
+            response = connection.getresponse()
+            body = response.read()
+            if not 200 <= response.status < 300:
+                raise RuntimeError(
+                    f"schema registry returned HTTP {response.status} for {subject}: {body[:300]!r}"
                 )
-                response = connection.getresponse()
-                if not 200 <= response.status < 300:
-                    raise RuntimeError(f"schema registry returned HTTP {response.status}")
-                response.read()
         except (http.client.HTTPException, OSError, TimeoutError) as error:
             raise RuntimeError(f"could not register Avro schema subject {subject}") from error
+        finally:
+            connection.close()
         print(f"registered {subject}")
 
 

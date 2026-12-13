@@ -212,19 +212,6 @@ class AccountApiIntegrationTest {
             .query(Integer.class)
             .single();
     assertThat(postings).isEqualTo(4);
-    // The service identity still has to name the account's real owner.
-    mvc.perform(
-            post("/v1/ledger/reservations")
-                .with(paymentService())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    "{\"ownerSubject\":\"mallory\",\"transferId\":\""
-                        + UUID.randomUUID()
-                        + "\",\"sourceAccountId\":\""
-                        + sourceId
-                        + "\",\"amount\":\"1.0000\",\"currency\":\"TRY\"}"))
-        .andExpect(status().isNotFound());
-
     Integer unbalancedJournals =
         jdbc.sql(
                 """
@@ -313,6 +300,19 @@ class AccountApiIntegrationTest {
         .andExpect(jsonPath("$.status").value("RELEASED"));
     mvc.perform(get("/v1/accounts/" + sourceId).with(customer("transfer-user")))
         .andExpect(jsonPath("$.availableBalance.amount").value("20.0000"));
+
+    // The service identity still has to name the account's real owner.
+    mvc.perform(
+            post("/v1/ledger/reservations")
+                .with(paymentService())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"ownerSubject\":\"mallory\",\"transferId\":\""
+                        + UUID.randomUUID()
+                        + "\",\"sourceAccountId\":\""
+                        + sourceId
+                        + "\",\"amount\":\"1.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isNotFound());
 
     Integer unbalancedJournals =
         jdbc.sql(

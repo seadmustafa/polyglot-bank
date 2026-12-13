@@ -46,6 +46,10 @@ dependencies {
     compileOnly("javax.annotation:javax.annotation-api:1.3.2")
     runtimeOnly("org.postgresql:postgresql")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
+    constraints {
+        // gRPC pulls Guava 33.6.0, which has CVE-2026-102554 (denial of service); 33.7.2 fixes it.
+        implementation("com.google.guava:guava:33.7.2-jre")
+    }
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")

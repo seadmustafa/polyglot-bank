@@ -33,7 +33,10 @@ class SecurityConfig {
                     .denyAll())
         .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(keycloakRoles())))
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-        .csrf(csrf -> csrf.disable())
+        // Bearer-token API: browsers never send credentials here (no cookies, no sessions); the
+        // gateway enforces CSRF for the browser. The API paths are exempt, everything else keeps
+        // Spring's default protection.
+        .csrf(csrf -> csrf.ignoringRequestMatchers("/v1/**"))
         .httpBasic(basic -> basic.disable());
     return http.build();
   }
