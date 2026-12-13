@@ -249,8 +249,7 @@ make up-all   # build and start everything, then create topics and the Vault key
 a user. Then pick an identity document, choose **Verify my identity**, pick a currency and choose
 **Open account**. You get a `TR` IBAN with a zero balance. The KYC step uses a
 [stub verifier](services/customer-service/src/main/kotlin/io/github/seadmustafa/polyglotbank/customer/adapter/kyc/StubKycVerifier.kt)
-that decides from the last hex digit of a random upload id, so about 1 attempt in 16 goes to
-review and 1 in 16 is rejected; try again with a new user to see approval.
+that approves every upload except two reserved test ids, which send the case to review or reject it.
 
 ```bash
 make e2e      # Playwright journeys against the running stack

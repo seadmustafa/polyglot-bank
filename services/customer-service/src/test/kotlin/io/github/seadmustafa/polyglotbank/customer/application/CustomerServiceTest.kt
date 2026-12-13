@@ -51,10 +51,10 @@ class CustomerServiceTest {
     private val service = CustomerService(customers, outbox, StubKycVerifier(), clock)
     private val ada = Identity("sub-ada", "ada@example.com", "Ada")
 
-    private fun submission(lastHexDigit: Char) =
+    private fun submission(documentId: UUID = UUID.randomUUID()) =
         KycSubmission(
             DocumentType.PASSPORT,
-            UUID.fromString("00000000-0000-0000-0000-00000000000$lastHexDigit"),
+            documentId,
             UUID.randomUUID(),
         )
 
@@ -68,10 +68,10 @@ class CustomerServiceTest {
     }
 
     @Test
-    fun `stub provider approves, rejects or escalates by the document id`() {
-        val approved = service.submitKyc(ada, submission('1'))
-        val rejected = service.submitKyc(Identity("sub-bob", null, "Bob"), submission('f'))
-        val escalated = service.submitKyc(Identity("sub-eve", null, "Eve"), submission('e'))
+    fun `stub provider approves, and rejects or escalates only the reserved ids`() {
+        val approved = service.submitKyc(ada, submission())
+        val rejected = service.submitKyc(Identity("sub-bob", null, "Bob"), submission(StubKycVerifier.REJECT_DOCUMENT_ID))
+        val escalated = service.submitKyc(Identity("sub-eve", null, "Eve"), submission(StubKycVerifier.ESCALATE_DOCUMENT_ID))
 
         assertThat(approved.kycStatus).isEqualTo(KycStatus.Approved)
         assertThat(rejected.kycStatus).isEqualTo(KycStatus.Rejected(RejectionReason.SELFIE_MISMATCH))
@@ -91,6 +91,6 @@ class CustomerServiceTest {
         service.getOrRegister(ada)
         customers.failNextUpdate = true
 
-        assertThatThrownBy { service.submitKyc(ada, submission('1')) }.isInstanceOf(ConcurrentUpdateException::class.java)
+        assertThatThrownBy { service.submitKyc(ada, submission()) }.isInstanceOf(ConcurrentUpdateException::class.java)
     }
 }
