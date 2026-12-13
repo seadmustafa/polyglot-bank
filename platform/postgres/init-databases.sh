@@ -21,7 +21,7 @@ grant_debezium() {
   local db="$1" owner="$2"
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" \
     -v owner="$owner" -v db="$db" <<'SQL'
-GRANT CONNECT, CREATE ON DATABASE :"db" TO debezium;
+GRANT CONNECT ON DATABASE :"db" TO debezium;
 GRANT USAGE ON SCHEMA public TO debezium;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO debezium;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public

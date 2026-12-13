@@ -21,7 +21,9 @@ import io.github.seadmustafa.polyglotbank.payment.adapter.customer.CustomerClien
 import io.github.seadmustafa.polyglotbank.payment.adapter.fraud.FraudScorerClient;
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient;
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerRejectedException;
+import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.Reservation;
+import io.github.seadmustafa.polyglotbank.payment.application.TransferRecovery;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferService.Transfer;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -43,7 +45,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest
+@SpringBootTest(properties = "polyglot-bank.saga.recovery.interval=1h")
 @AutoConfigureMockMvc
 @Testcontainers
 class TransferApiIntegrationTest {
@@ -58,6 +60,7 @@ class TransferApiIntegrationTest {
   @Autowired MockMvc mvc;
   @Autowired JsonMapper json;
   @Autowired JdbcClient jdbc;
+  @Autowired TransferRecovery recovery;
 
   @Test
   void transferReplayReturnsTheOriginalResultAndIsOwnerScoped() throws Exception {
@@ -73,8 +76,8 @@ class TransferApiIntegrationTest {
                 .setDecision(Decision.DECISION_APPROVE)
                 .setScore(0.1)
                 .build());
-    when(ledger.reserve(anyString(), any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
-    when(ledger.commit(anyString(), any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
+    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
 
     MvcResult first =
         mvc.perform(
@@ -102,8 +105,8 @@ class TransferApiIntegrationTest {
     assertThat(replay.getResponse().getContentAsString()).isEqualTo(first.getResponse().getContentAsString());
     verify(customers, times(1)).current(anyString());
     verify(fraud, times(1)).score(any(Transfer.class), eq(customerId));
-    verify(ledger, times(1)).reserve(anyString(), any(Transfer.class));
-    verify(ledger, times(1)).commit(anyString(), any(Transfer.class));
+    verify(ledger, times(1)).reserve(any(Transfer.class));
+    verify(ledger, times(1)).commit(any(Transfer.class));
 
     String transferId = json.readTree(replay.getResponse().getContentAsString()).get("transferId").asString();
     mvc.perform(get("/v1/transfers/" + transferId).with(customer(subject))).andExpect(status().isOk());
@@ -138,10 +141,10 @@ class TransferApiIntegrationTest {
                 .setDecision(Decision.DECISION_APPROVE)
                 .setScore(0.1)
                 .build());
-    when(ledger.reserve(anyString(), any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
-    when(ledger.commit(anyString(), any(Transfer.class)))
+    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
+    when(ledger.commit(any(Transfer.class)))
         .thenThrow(new LedgerRejectedException(404, "DESTINATION_UNAVAILABLE", null));
-    when(ledger.release(anyString(), any(Transfer.class))).thenReturn(new Reservation("RELEASED"));
+    when(ledger.release(any(Transfer.class))).thenReturn(new Reservation("RELEASED"));
 
     MvcResult result =
         mvc.perform(
@@ -157,7 +160,7 @@ class TransferApiIntegrationTest {
         .isEqualTo("FAILED");
     assertThat(json.readTree(result.getResponse().getContentAsString()).get("failureReason").asString())
         .isEqualTo("DESTINATION_UNAVAILABLE");
-    verify(ledger).release(anyString(), any(Transfer.class));
+    verify(ledger).release(any(Transfer.class));
   }
 
   @Test
@@ -168,8 +171,8 @@ class TransferApiIntegrationTest {
         .thenReturn(new CustomerProfile(customerId, "Test Customer", "test@example.invalid", "APPROVED", Instant.now()));
     when(fraud.score(any(Transfer.class), eq(customerId)))
         .thenThrow(new StatusRuntimeException(Status.UNAVAILABLE));
-    when(ledger.reserve(anyString(), any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
-    when(ledger.commit(anyString(), any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
+    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
 
     MvcResult small =
         mvc.perform(
@@ -201,7 +204,7 @@ class TransferApiIntegrationTest {
             .andReturn();
     assertThat(json.readTree(large.getResponse().getContentAsString()).get("state").asString())
         .isEqualTo("HELD_FOR_REVIEW");
-    verify(ledger).reserve(anyString(), any(Transfer.class));
+    verify(ledger).reserve(any(Transfer.class));
   }
 
   @Test
@@ -223,6 +226,148 @@ class TransferApiIntegrationTest {
             .query(Integer.class)
             .single();
     assertThat(transfers).isZero();
+  }
+
+  @Test
+  void aTransferStalledByALedgerOutageIsFinishedByRecovery() throws Exception {
+    UUID customerId = UUID.randomUUID();
+    String subject = "recovery-" + UUID.randomUUID();
+    approvedCustomer(customerId);
+    approvingScorer(customerId);
+    when(ledger.reserve(any(Transfer.class))).thenThrow(new LedgerUnavailableException("ledger down"));
+
+    MvcResult accepted =
+        mvc.perform(
+                post("/v1/transfers")
+                    .with(customer(subject))
+                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(transferBody(UUID.randomUUID().toString(), "40.00")))
+            .andExpect(status().isAccepted())
+            .andReturn();
+    var body = json.readTree(accepted.getResponse().getContentAsString());
+    assertThat(body.get("state").asString()).isEqualTo("RESERVING");
+    UUID transferId = UUID.fromString(body.get("transferId").asString());
+
+    // A fresh in-flight transfer is left alone: its request may still be running.
+    recovery.recoverStale();
+    assertThat(stateOf(transferId)).isEqualTo("RESERVING");
+
+    // The ledger is back and the transfer has not moved for a while.
+    org.mockito.Mockito.reset(ledger);
+    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
+    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+    jdbc.sql("UPDATE transfers SET updated_at = updated_at - INTERVAL '5 minutes' WHERE id = :id")
+        .param("id", transferId)
+        .update();
+
+    assertThat(recovery.recoverStale()).isPositive();
+    assertThat(stateOf(transferId)).isEqualTo("COMPLETED");
+    verify(ledger, times(1)).reserve(any(Transfer.class));
+    verify(ledger, times(1)).commit(any(Transfer.class));
+  }
+
+  @Test
+  void analystsDecideHeldTransfersAndCustomersCannot() throws Exception {
+    UUID customerId = UUID.randomUUID();
+    String subject = "review-" + UUID.randomUUID();
+    approvedCustomer(customerId);
+    when(fraud.score(any(Transfer.class), eq(customerId)))
+        .thenReturn(
+            ScoreTransferResponse.newBuilder()
+                .setDecision(Decision.DECISION_REVIEW)
+                .setScore(0.72)
+                .addReasonCodes("NEW_PAYEE_HIGH_AMOUNT")
+                .setModelVersion("rules-1")
+                .build());
+    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
+    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+
+    UUID approved = heldTransfer(subject);
+    UUID rejected = heldTransfer(subject);
+
+    MvcResult pending =
+        mvc.perform(get("/v1/fraud/reviews").with(analyst())).andExpect(status().isOk()).andReturn();
+    String pendingJson = pending.getResponse().getContentAsString();
+    assertThat(pendingJson).contains(approved.toString(), rejected.toString(), "NEW_PAYEE_HIGH_AMOUNT");
+    mvc.perform(get("/v1/fraud/reviews").with(customer(subject))).andExpect(status().isForbidden());
+    mvc.perform(
+            post("/v1/fraud/reviews/" + approved + "/decision")
+                .with(customer(subject))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"APPROVE\",\"note\":\"approve my own\"}"))
+        .andExpect(status().isForbidden());
+
+    mvc.perform(
+            post("/v1/fraud/reviews/" + approved + "/decision")
+                .with(analyst())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"APPROVE\",\"note\":\"Known payee, confirmed by phone\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.decision").value("APPROVE"))
+        .andExpect(jsonPath("$.decidedBy").value(ANALYST));
+    assertThat(stateOf(approved)).isEqualTo("COMPLETED");
+
+    mvc.perform(
+            post("/v1/fraud/reviews/" + rejected + "/decision")
+                .with(analyst())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"REJECT\",\"note\":\"Mule account pattern\"}"))
+        .andExpect(status().isOk());
+    mvc.perform(get("/v1/transfers/" + rejected).with(customer(subject)))
+        .andExpect(jsonPath("$.state").value("REJECTED"))
+        .andExpect(jsonPath("$.failureReason").value("REVIEW_REJECTED"));
+
+    // A decision is final.
+    mvc.perform(
+            post("/v1/fraud/reviews/" + rejected + "/decision")
+                .with(analyst())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"APPROVE\",\"note\":\"changed my mind\"}"))
+        .andExpect(status().isConflict());
+    mvc.perform(
+            post("/v1/fraud/reviews/" + UUID.randomUUID() + "/decision")
+                .with(analyst())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"APPROVE\",\"note\":\"no such transfer\"}"))
+        .andExpect(status().isNotFound());
+    verify(ledger, times(1)).reserve(any(Transfer.class));
+  }
+
+  private UUID heldTransfer(String subject) throws Exception {
+    MvcResult held =
+        mvc.perform(
+                post("/v1/transfers")
+                    .with(customer(subject))
+                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(transferBody(UUID.randomUUID().toString(), "900.00")))
+            .andExpect(status().isAccepted())
+            .andExpect(jsonPath("$.state").value("HELD_FOR_REVIEW"))
+            .andReturn();
+    return UUID.fromString(json.readTree(held.getResponse().getContentAsString()).get("transferId").asString());
+  }
+
+  private void approvedCustomer(UUID customerId) {
+    when(customers.current(anyString()))
+        .thenReturn(new CustomerProfile(customerId, "Test Customer", "test@example.invalid", "APPROVED", Instant.now()));
+  }
+
+  private void approvingScorer(UUID customerId) {
+    when(fraud.score(any(Transfer.class), eq(customerId)))
+        .thenReturn(
+            ScoreTransferResponse.newBuilder().setDecision(Decision.DECISION_APPROVE).setScore(0.1).build());
+  }
+
+  private String stateOf(UUID transferId) {
+    return jdbc.sql("SELECT state FROM transfers WHERE id = :id").param("id", transferId).query(String.class).single();
+  }
+
+  private static final String ANALYST = "5b0d3c1e-6a8f-4f4e-9a52-0c8d3e2b7a11";
+
+  private static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor
+      analyst() {
+    return jwt().jwt(j -> j.subject(ANALYST)).authorities(new SimpleGrantedAuthority("ROLE_analyst"));
   }
 
   private static String transferBody(String sourceAccountId, String amount) {

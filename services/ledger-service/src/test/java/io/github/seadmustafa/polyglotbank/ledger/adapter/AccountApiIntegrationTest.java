@@ -41,7 +41,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Real HTTP layer, security filters, Flyway schema and SQL against PostgreSQL. */
-@SpringBootTest
+@SpringBootTest(properties = "polyglot-bank.demo-funding.enabled=true")
 @AutoConfigureMockMvc
 @Testcontainers
 class AccountApiIntegrationTest {
@@ -70,6 +70,13 @@ class AccountApiIntegrationTest {
 
   static JwtRequestPostProcessor customer(String subject) {
     return jwt().jwt(j -> j.subject(subject)).authorities(new SimpleGrantedAuthority("ROLE_customer"));
+  }
+
+  /** payment-service's client-credentials identity. */
+  static JwtRequestPostProcessor paymentService() {
+    return jwt()
+        .jwt(j -> j.subject("service-account-pb-payment"))
+        .authorities(new SimpleGrantedAuthority("ROLE_ledger-commands"));
   }
 
   MvcResult openAccount(String subject, String key, String currency) throws Exception {
@@ -205,6 +212,19 @@ class AccountApiIntegrationTest {
             .query(Integer.class)
             .single();
     assertThat(postings).isEqualTo(4);
+    // The service identity still has to name the account's real owner.
+    mvc.perform(
+            post("/v1/ledger/reservations")
+                .with(paymentService())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"ownerSubject\":\"mallory\",\"transferId\":\""
+                        + UUID.randomUUID()
+                        + "\",\"sourceAccountId\":\""
+                        + sourceId
+                        + "\",\"amount\":\"1.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isNotFound());
+
     Integer unbalancedJournals =
         jdbc.sql(
                 """
@@ -240,10 +260,10 @@ class AccountApiIntegrationTest {
     UUID transferId = UUID.randomUUID();
     mvc.perform(
             post("/v1/ledger/reservations")
-                .with(customer("transfer-user"))
+                .with(paymentService())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    "{\"transferId\":\""
+                    "{\"ownerSubject\":\"transfer-user\",\"transferId\":\""
                         + transferId
                         + "\",\"sourceAccountId\":\""
                         + sourceId
@@ -256,10 +276,10 @@ class AccountApiIntegrationTest {
 
     mvc.perform(
             post("/v1/ledger/reservations/" + transferId + "/commit")
-                .with(customer("transfer-user"))
+                .with(paymentService())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    "{\"sourceAccountId\":\""
+                    "{\"ownerSubject\":\"transfer-user\",\"sourceAccountId\":\""
                         + sourceId
                         + "\",\"destinationIban\":\""
                         + destinationIban
@@ -275,10 +295,10 @@ class AccountApiIntegrationTest {
     UUID releaseId = UUID.randomUUID();
     mvc.perform(
             post("/v1/ledger/reservations")
-                .with(customer("transfer-user"))
+                .with(paymentService())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    "{\"transferId\":\""
+                    "{\"ownerSubject\":\"transfer-user\",\"transferId\":\""
                         + releaseId
                         + "\",\"sourceAccountId\":\""
                         + sourceId
@@ -286,9 +306,9 @@ class AccountApiIntegrationTest {
         .andExpect(status().isOk());
     mvc.perform(
             post("/v1/ledger/reservations/" + releaseId + "/release")
-                .with(customer("transfer-user"))
+                .with(paymentService())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"sourceAccountId\":\"" + sourceId + "\"}"))
+                .content("{\"ownerSubject\":\"transfer-user\",\"sourceAccountId\":\"" + sourceId + "\"}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("RELEASED"));
     mvc.perform(get("/v1/accounts/" + sourceId).with(customer("transfer-user")))
@@ -392,6 +412,19 @@ class AccountApiIntegrationTest {
     mvc.perform(get("/v1/accounts")).andExpect(status().isUnauthorized());
     mvc.perform(get("/v1/accounts").with(jwt().jwt(j -> j.subject("x")))).andExpect(status().isForbidden());
     mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
+    String hold =
+        "{\"ownerSubject\":\"frank\",\"transferId\":\""
+            + UUID.randomUUID()
+            + "\",\"sourceAccountId\":\""
+            + UUID.randomUUID()
+            + "\",\"amount\":\"1.00\",\"currency\":\"TRY\"}";
+    mvc.perform(
+            post("/v1/ledger/reservations")
+                .with(customer("frank"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(hold))
+        .andExpect(status().isForbidden());
+    mvc.perform(get("/v1/accounts").with(paymentService())).andExpect(status().isForbidden());
     mvc.perform(get("/v1/accounts").with(customer("frank")))
         .andExpect(header().string("X-Content-Type-Options", startsWith("nosniff")));
   }

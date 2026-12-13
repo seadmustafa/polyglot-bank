@@ -1,5 +1,7 @@
 package io.github.seadmustafa.polyglotbank.payment.adapter.ledger;
 
+import io.github.seadmustafa.polyglotbank.payment.adapter.security.ServiceTokenProvider;
+import io.github.seadmustafa.polyglotbank.payment.adapter.security.ServiceTokenProvider.ServiceTokenUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferService.Transfer;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -11,29 +13,38 @@ import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+/**
+ * Sends hold commands to the ledger as payment-service (client-credentials token), naming the
+ * customer who owns the transfer. Every command is idempotent per transfer id, so the saga may
+ * repeat one safely after a timeout or a restart.
+ */
 @Component
 public class LedgerClient {
 
   private final RestClient client;
   private final JsonMapper json;
+  private final ServiceTokenProvider tokens;
 
   public LedgerClient(
       RestClient.Builder builder,
       JsonMapper json,
+      ServiceTokenProvider tokens,
       @Value("${polyglot-bank.ledger-service.base-url}") String baseUrl) {
     this.client = builder.baseUrl(baseUrl).build();
     this.json = json;
+    this.tokens = tokens;
   }
 
-  public Reservation reserve(String bearerToken, Transfer transfer) {
+  public Reservation reserve(Transfer transfer) {
     return call(
         () ->
             client
                 .post()
                 .uri("/v1/ledger/reservations")
-                .header("Authorization", "Bearer " + bearerToken)
+                .header("Authorization", "Bearer " + tokens.token())
                 .body(
                     new ReserveRequest(
+                        transfer.ownerSubject(),
                         transfer.transferId(),
                         transfer.sourceAccountId(),
                         transfer.amount().amount().toPlainString(),
@@ -42,26 +53,28 @@ public class LedgerClient {
                 .body(JsonNode.class));
   }
 
-  public Reservation commit(String bearerToken, Transfer transfer) {
+  public Reservation commit(Transfer transfer) {
     return call(
         () ->
             client
                 .post()
                 .uri("/v1/ledger/reservations/{transferId}/commit", transfer.transferId())
-                .header("Authorization", "Bearer " + bearerToken)
-                .body(new CommitRequest(transfer.sourceAccountId(), transfer.destinationIban()))
+                .header("Authorization", "Bearer " + tokens.token())
+                .body(
+                    new CommitRequest(
+                        transfer.ownerSubject(), transfer.sourceAccountId(), transfer.destinationIban()))
                 .retrieve()
                 .body(JsonNode.class));
   }
 
-  public Reservation release(String bearerToken, Transfer transfer) {
+  public Reservation release(Transfer transfer) {
     return call(
         () ->
             client
                 .post()
                 .uri("/v1/ledger/reservations/{transferId}/release", transfer.transferId())
-                .header("Authorization", "Bearer " + bearerToken)
-                .body(new ReleaseRequest(transfer.sourceAccountId()))
+                .header("Authorization", "Bearer " + tokens.token())
+                .body(new ReleaseRequest(transfer.ownerSubject(), transfer.sourceAccountId()))
                 .retrieve()
                 .body(JsonNode.class));
   }
@@ -74,8 +87,13 @@ public class LedgerClient {
           throw new LedgerUnavailableException("ledger returned an empty response");
         }
         return new Reservation(response.get("status").asString());
+      } catch (ServiceTokenUnavailableException e) {
+        throw new LedgerUnavailableException("no service token for the ledger", e);
       } catch (RestClientResponseException e) {
         int responseStatus = e.getStatusCode().value();
+        if (responseStatus == 401) {
+          tokens.invalidate();
+        }
         if (isTransient(responseStatus)) {
           if (attempt == 3) {
             throw new LedgerUnavailableException("ledger returned a transient error after retries", e);
@@ -95,7 +113,7 @@ public class LedgerClient {
   }
 
   private static boolean isTransient(int status) {
-    return status == 408 || status == 429 || status >= 500;
+    return status == 401 || status == 408 || status == 429 || status >= 500;
   }
 
   private static void pauseBeforeRetry(int attempt) {
@@ -114,11 +132,12 @@ public class LedgerClient {
 
   public record Reservation(String status) {}
 
-  private record ReserveRequest(UUID transferId, UUID sourceAccountId, String amount, String currency) {}
+  private record ReserveRequest(
+      String ownerSubject, UUID transferId, UUID sourceAccountId, String amount, String currency) {}
 
-  private record CommitRequest(UUID sourceAccountId, String destinationIban) {}
+  private record CommitRequest(String ownerSubject, UUID sourceAccountId, String destinationIban) {}
 
-  private record ReleaseRequest(UUID sourceAccountId) {}
+  private record ReleaseRequest(String ownerSubject, UUID sourceAccountId) {}
 
   public static class LedgerCommandException extends RuntimeException {
     private static final long serialVersionUID = 1L;

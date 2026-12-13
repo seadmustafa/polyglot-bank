@@ -57,11 +57,13 @@ def hero(t: Theme) -> Canvas:
 def architecture(t: Theme) -> Canvas:
     c = Canvas(W, 1022, t, "Polyglot Bank architecture",
                "Browser to nginx web app to the Go edge gateway, which signs users in with Keycloak "
-               "and keeps encrypted sessions in Valkey, then calls the Kotlin customer service and the "
-               "Java ledger service over REST with the user's token. The ledger checks KYC with the "
-               "customer service. Payment, fraud, insights and notification services are skeletons; "
-               "the transfer saga, gRPC fraud scoring and Kafka consumers are planned for phases 3 and 4. "
-               "Each service owns a PostgreSQL database and writes events to an outbox table.")
+               "and keeps encrypted sessions in Valkey, then calls the Kotlin customer service, the "
+               "Java ledger service and the Java payment service over REST with the user's token. "
+               "The payment service runs the transfer saga: fraud scoring over gRPC in the Rust fraud "
+               "service, then holds and settlement in the ledger under its own service identity. "
+               "Each service owns a PostgreSQL database and writes events to an outbox table that "
+               "Debezium relays to Kafka. Notification and insights consumers are planned for "
+               "phases 3 and 4.")
     pc = planned_color(t)
     c.heading(20, 36, "Architecture and service communication",
               "What runs today, and what the next phases add (dashed cards)")
@@ -94,10 +96,9 @@ def architecture(t: Theme) -> Canvas:
     c.card(cols[0], r1, cw, ch, "customer-service", "Kotlin · Spring Boot 4.2", icon="kotlin",
            accent=LANG["Kotlin"], lines=("profile, KYC (stub verifier)",), store="customer_db + outbox")
     c.card(cols[1], r1, cw, ch, "ledger-service", "Java 25 · Spring Boot 4.2", icon="openjdk",
-           accent=LANG["Java"], lines=("accounts, IBANs, balances",), store="ledger_db + outbox")
+           accent=LANG["Java"], lines=("accounts, journal, holds",), store="ledger_db + outbox")
     c.card(cols[2], r1, cw, ch, "payment-service", "Java 25 · Spring Boot 4.2", icon="openjdk",
-           accent=LANG["Java"], lines=("transfer saga orchestrator",), store="payment_db",
-           planned="Phase 3")
+           accent=LANG["Java"], lines=("saga · recovery · reviews",), store="payment_db + outbox")
     c.card(cols[0], r2, cw, ch, "insights-service", "Python 3.13 · FastAPI", icon="python",
            accent=LANG["Python"], lines=("CQRS read side, statements",), store="insights_db",
            planned="Phase 4")
@@ -105,8 +106,7 @@ def architecture(t: Theme) -> Canvas:
            accent=LANG["Go"], lines=("e-mail and live updates",), store="notification_db",
            planned="Phase 3")
     c.card(cols[2], r2, cw, ch, "fraud-service", "Rust · axum · tokio", icon="rust",
-           accent=LANG["Rust"], lines=("real-time transfer scoring",), store="fraud_db",
-           planned="Phase 3")
+           accent=LANG["Rust"], lines=("rule-based transfer scoring", "gRPC on :9090, stateless"))
 
     # Messaging
     c.zone(20, 658, 840, 160, "Messaging", ACCENT["messaging"])
@@ -114,8 +114,8 @@ def architecture(t: Theme) -> Canvas:
            icon="apachekafka", accent=ACCENT["messaging"],
            lines=("customer.events · ledger.commands · ledger.events",
                   "payment.events · fraud.decisions", ))
-    c.card(604, 686, 241, 56, "Debezium Connect", "outbox relay: Phase 3", glyph="bolt",
-           accent=ACCENT["messaging"], planned="planned")
+    c.card(604, 686, 241, 56, "Debezium Connect", "outbox relay (CDC)", glyph="bolt",
+           accent=ACCENT["messaging"])
     c.card(604, 748, 241, 56, "Schema Registry", "17 Avro schemas", glyph="stack",
            accent=ACCENT["messaging"])
 
@@ -149,9 +149,13 @@ def architecture(t: Theme) -> Canvas:
     c.arrow([(cols[1], 430), (cols[0] + cw, 430)], ACCENT["core"])
     c.text(cols[1] - gap / 2, 420, "KYC", 12, ACCENT["core"], 700, "middle")
     fx = cols[2] + cw / 2
-    c.arrow([(fx, r1 + ch), (fx, r2)], pc, label="gRPC · Phase 3", at=(fx, (r1 + ch + r2) / 2))
-    c.arrow([(604, 714), (560, 714)], pc, dashed=True)
-    c.text(582, 706, "CDC", 12, pc, 700, "middle")
+    c.arrow([(fx, r1 + ch), (fx, r2)], ACCENT["core"], label="gRPC · 50 ms", at=(fx, (r1 + ch + r2) / 2))
+    c.arrow([(520, 328), (520, 350), (fx, 350), (fx, 388)], ACCENT["core"],
+            label="REST /v1/transfers", at=(fx - 70, 350))
+    c.arrow([(cols[2], 466), (cols[1] + cw, 466)], ACCENT["core"])
+    c.text(cols[2] - gap / 2, 456, "holds", 12, ACCENT["core"], 700, "middle")
+    c.arrow([(604, 714), (560, 714)], ACCENT["messaging"], dashed=True)
+    c.text(582, 706, "CDC", 12, ACCENT["messaging"], 700, "middle")
     for x_, label in ((gx1, "ledger.events · Phase 4"), (gx2, "payment.events · Phase 3")):
         c.arrow([(x_, 686), (x_, r2 + ch)], pc, dashed=True, label=label, at=(x_, 658))
 
@@ -253,14 +257,15 @@ def signin(t: Theme) -> Canvas:
 # 3. Transfer saga (planned, Phase 3)
 # ------------------------------------------------------------------------------------------------
 def saga(t: Theme) -> Canvas:
-    c = Canvas(W, 560, t, "Transfer saga (planned, Phase 3)",
-               "State machine of the planned transfer saga in payment-service: INITIATED, SCREENING with "
-               "a gRPC call to the Rust fraud scorer (50 ms deadline, fallback rule), RESERVING funds in "
-               "the ledger through Kafka commands, SETTLING, then COMPLETED; REJECTED, HELD_FOR_REVIEW or "
-               "FAILED otherwise, with the hold released as compensation. Commands leave through the "
-               "outbox and replies arrive through the inbox.")
-    c.heading(20, 36, "Transfer saga", "Orchestrated by payment-service · ADR 0003, 0004, 0005")
-    c.pill(860, 30, "Planned · Phase 3", ACCENT["planned"], 12, solid=True, anchor="end")
+    c = Canvas(W, 560, t, "Transfer saga (Phase 3)",
+               "State machine of the transfer saga in payment-service: INITIATED, SCREENING with a gRPC "
+               "call to the Rust fraud scorer (50 ms deadline, fallback rule), RESERVING a hold in the "
+               "ledger, SETTLING, then COMPLETED; REJECTED, HELD_FOR_REVIEW (an analyst approves or "
+               "rejects) or FAILED otherwise, with the hold released as compensation. Ledger commands "
+               "are REST calls under payment-service's own identity and are idempotent per transfer; a "
+               "recovery job resumes transfers that stopped moving.")
+    c.heading(20, 36, "Transfer saga", "Orchestrated by payment-service · ADR 0003, 0005, 0009")
+    c.pill(860, 30, "Built · Phase 3", ACCENT["done"], 12, solid=True, anchor="end")
     ok, bad, warn = ACCENT["core"], ACCENT["security"], ACCENT["planned"]
     col = t.text if t.name == "light" else "#CBD5E1"
 
@@ -274,21 +279,21 @@ def saga(t: Theme) -> Canvas:
     xs = [24, 198, 372, 546, 720]
     state(xs[0], y0, "INITIATED", ok, "POST /v1/transfers", w=136)
     state(xs[1], y0, "SCREENING", ok, "fraud gRPC", w=150)
-    state(xs[2], y0, "RESERVING", ok, "ReserveFunds", w=150)
-    state(xs[3], y0, "SETTLING", ok, "CommitReservation", w=150)
-    state(xs[4], y0, "COMPLETED", ok, "TransferCompleted", w=136)
+    state(xs[2], y0, "RESERVING", ok, "place hold", w=150)
+    state(xs[3], y0, "SETTLING", ok, "commit hold", w=150)
+    state(xs[4], y0, "COMPLETED", ok, "money moved", w=136)
     c.arrow([(160, y0 + 24), (198, y0 + 24)], col)
     c.arrow([(348, y0 + 24), (372, y0 + 24)], col)
     c.text(360, y0 - 8, "approve", 12, ok, 700, "middle")
     c.arrow([(522, y0 + 24), (546, y0 + 24)], col)
-    c.text(534, y0 - 8, "FundsReserved", 12, ok, 700, "middle")
+    c.text(534, y0 - 8, "held", 12, ok, 700, "middle")
     c.arrow([(696, y0 + 24), (720, y0 + 24)], col)
-    c.text(722, y0 - 8, "Committed", 12, ok, 700, "middle")
+    c.text(708, y0 - 8, "committed", 12, ok, 700, "middle")
 
     y1 = 214
     state(xs[1], y1, "HELD_FOR_REVIEW", warn, "analyst decides", w=150)
-    state(24, y1, "REJECTED", bad, "TransferFailed", w=136)
-    state(xs[3] - 40, y1, "FAILED", bad, "hold released", w=190)
+    state(24, y1, "REJECTED", bad, "no hold placed", w=136)
+    state(xs[3] - 40, y1, "FAILED", bad, "hold released, if any", w=190)
     sx = xs[1] + 75
     c.arrow([(sx, y0 + 48), (sx, y1)], warn)
     c.text(sx + 6, y0 + 82, "review", 12, warn, 700)
@@ -310,7 +315,7 @@ def saga(t: Theme) -> Canvas:
     boxes = [
         ("fraud-service", "rust", LANG["Rust"], 36, ["gRPC Score, 50 ms deadline", "fallback: small → flag, large → hold"]),
         ("payment-service", "openjdk", LANG["Java"], 316, ["saga state + outbox row", "in one local transaction"]),
-        ("ledger-service", "openjdk", LANG["Java"], 596, ["inbox dedupes commands", "reserve, commit, release"]),
+        ("ledger-service", "openjdk", LANG["Java"], 596, ["holds idempotent per transfer", "journal debit = credit"]),
     ]
     for name, icon, color, x, lines in boxes:
         c.rect(x, py + 40, 248, 78, r=10, fill=t.panel, stroke=color, sw=1.2)
@@ -320,17 +325,16 @@ def saga(t: Theme) -> Canvas:
             c.text(x + 12, py + 88 + i * 17, line, 12, t.muted)
     c.arrow([(316, py + 70), (284, py + 70)], col)
     c.text(300, py + 92, "gRPC", 12, col, 700, "middle")
-    c.arrow([(564, py + 66), (596, py + 66)], ACCENT["messaging"], dashed=True)
-    c.arrow([(596, py + 96), (564, py + 96)], ACCENT["messaging"], dashed=True)
-    c.text(580, py + 84, "Kafka", 12, ACCENT["messaging"], 700, "middle")
+    c.arrow([(564, py + 70), (596, py + 70)], col)
+    c.text(580, py + 92, "REST", 12, col, 700, "middle")
     # Topic lane
     ty = py + 140
-    c.rect(36, ty, 808, 34, r=8, fill=ACCENT["messaging"], opacity=t.tint + 0.04, stroke=ACCENT["messaging"], sw=0.8)
-    c.icon("apachekafka", 46, ty + 8, 18, ACCENT["messaging"])
-    c.text(72, ty + 22, "ledger.commands: ReserveFunds · CommitReservation · ReleaseReservation", 12, t.text, 600)
-    c.rect(36, ty + 42, 808, 34, r=8, fill=ACCENT["messaging"], opacity=t.tint + 0.04, stroke=ACCENT["messaging"], sw=0.8)
-    c.icon("apachekafka", 46, ty + 50, 18, ACCENT["messaging"])
-    c.text(72, ty + 64, "ledger.events: FundsReserved · ReservationCommitted · ReservationReleased · …Rejected", 12, t.text, 600)
+    c.rect(36, ty, 808, 34, r=8, fill=ACCENT["security"], opacity=t.tint + 0.04, stroke=ACCENT["security"], sw=0.8)
+    c.glyph("lock", 46, ty + 8, 18, ACCENT["security"])
+    c.text(72, ty + 22, "Ledger holds: reserve · commit · release, as payment-service (role ledger-commands)", 12, t.text, 600)
+    c.rect(36, ty + 42, 808, 34, r=8, fill=ACCENT["edge"], opacity=t.tint + 0.04, stroke=ACCENT["edge"], sw=0.8)
+    c.glyph("play", 46, ty + 50, 18, ACCENT["edge"])
+    c.text(72, ty + 64, "Recovery: every 15 s, one worker claims transfers idle > 30 s and resumes them", 12, t.text, 600)
     return c
 
 
@@ -339,30 +343,30 @@ def saga(t: Theme) -> Canvas:
 # ------------------------------------------------------------------------------------------------
 def events(t: Theme) -> Canvas:
     c = Canvas(W, 600, t, "Event flow",
-               "Producers write events to an outbox table in the same transaction as their state change. "
-               "Today customer-service and ledger-service write CustomerRegistered, KycApproved, "
-               "KycRejected and AccountOpened rows. Debezium relaying them to Kafka, payment and fraud "
-               "events, and all consumers are planned. Every topic has a .retry and a .dlq companion.")
-    c.heading(20, 36, "Event flow", "Outbox → Debezium → Kafka → consumers, with retry and dead-letter topics")
+               "Producers write events to an outbox table in the same transaction as their state change: "
+               "customer-service (registration and KYC), ledger-service (accounts, deposits and holds) and "
+               "payment-service (transfer states). Debezium reads each outbox through logical replication "
+               "and publishes to Kafka. Fraud decision events and all consumers are planned. Every topic "
+               "has a .retry and a .dlq companion.")
+    c.heading(20, 36, "Event flow", "Outbox → Debezium → Kafka is live · consumers come next")
     pc = planned_color(t)
     col = t.text if t.name == "light" else "#CBD5E1"
     # producers
     c.text(20, 84, "PRODUCERS (outbox table)", 12, ACCENT["core"], 800)
     prods = [
-        ("customer-service", "kotlin", LANG["Kotlin"], "CustomerRegistered · Kyc{Approved,Rejected}", None),
-        ("ledger-service", "openjdk", LANG["Java"], "AccountOpened (live) · Funds… (Phase 3)", None),
-        ("payment-service", "openjdk", LANG["Java"], "Transfer… events + ledger commands", "Phase 3"),
+        ("customer-service", "kotlin", LANG["Kotlin"], "CustomerRegistered · KYC decisions", None),
+        ("ledger-service", "openjdk", LANG["Java"], "AccountOpened · FundsReserved · …", None),
+        ("payment-service", "openjdk", LANG["Java"], "TransferInitiated · StateChanged", None),
         ("fraud-service", "rust", LANG["Rust"], "FraudDecisionRecorded", "Phase 3"),
     ]
     for i, (name, icon, color, ev, plan) in enumerate(prods):
         y = 96 + i * 64
         c.card(20, y, 300, 56, name, ev, icon=icon, accent=color, planned=plan)
     # relay
-    c.card(352, 192, 160, 56, "Debezium", "relay · Phase 3", glyph="bolt", accent=ACCENT["messaging"],
-           planned="Phase 3")
+    c.card(352, 192, 160, 56, "Debezium", "pgoutput CDC", glyph="bolt", accent=ACCENT["messaging"])
     for i in range(4):
         y = 124 + i * 64
-        c.add(f'<path d="M320 {y} H336 V220" fill="none" stroke="{pc if i > 1 else col}" stroke-width="1.3"/>')
+        c.add(f'<path d="M320 {y} H336 V220" fill="none" stroke="{pc if i > 2 else col}" stroke-width="1.3"/>')
     c.arrow([(336, 220), (352, 220)], col, width=1.3)
     c.text(336, 92, "WAL", 12, t.muted, 700, "middle")
     # topics
@@ -374,13 +378,13 @@ def events(t: Theme) -> Canvas:
         c.icon("apachekafka", 558, y + 10, 18, ACCENT["messaging"])
         c.text(584, y + 24, tp, 13, t.text, 700, mono=True)
         c.pill(850, y + 24, ".retry .dlq", ACCENT["messaging"], 11, anchor="end")
-    c.arrow([(512, 220), (548, 220)], pc, dashed=True)
+    c.arrow([(512, 220), (548, 220)], ACCENT["messaging"], dashed=True)
     # consumers
     cy = 372
     c.text(20, cy, "CONSUMERS (inbox table, idempotent)", 12, ACCENT["core"], 800)
     cons = [
-        ("ledger-service", "openjdk", LANG["Java"], "ledger.commands", "Phase 3"),
-        ("payment-service", "openjdk", LANG["Java"], "ledger.events, fraud.decisions", "Phase 3"),
+        ("ledger-service", "openjdk", LANG["Java"], "ledger.commands (if commands go async)", "later"),
+        ("payment-service", "openjdk", LANG["Java"], "fraud.decisions (case updates)", "later"),
         ("notification-service", "go", LANG["Go"], "customer.events, payment.events", "Phase 3"),
         ("insights-service", "python", LANG["Python"], "ledger.events, payment.events", "Phase 4"),
     ]
@@ -391,9 +395,9 @@ def events(t: Theme) -> Canvas:
     # retry/dlq explanation
     ry = 528
     c.rect(20, ry, 840, 54, r=10, fill=ACCENT["security"], opacity=t.tint, stroke=ACCENT["security"], sw=0.8)
-    c.text(36, ry + 22, "On failure: topic → topic.retry (back-off) → topic.dlq (kept 28 days for replay).",
+    c.text(36, ry + 22, "On failure (with consumers, Phase 3): topic → topic.retry (back-off) → topic.dlq (kept 28 days for replay).",
            12, t.text, 600)
-    c.text(36, ry + 41, "Topics, retention and DLQs: platform/kafka/create-topics.sh · consumers and replay: Phase 3",
+    c.text(36, ry + 41, "Topics and DLQs: platform/kafka/create-topics.sh · connectors: platform/kafka/register-outbox-connectors.sh",
            12, t.muted)
     return c
 
@@ -436,7 +440,7 @@ def pipeline(t: Theme) -> Canvas:
     y2 = 392
     c.zone(20, y2, 840, 82, "Then, in ci.yml", ACCENT["cicd"])
     stages = [("Contracts", "Spectral · buf · Avro"), ("Compose boots", "health checks pass"),
-              ("Playwright E2E", "sign-in → KYC → account"), ("SonarQube Cloud", "quality gate")]
+              ("Playwright E2E", "sign-in → KYC → transfer"), ("SonarQube Cloud", "quality gate")]
     x = 34
     for i, (a, b) in enumerate(stages):
         w = 186
@@ -471,9 +475,9 @@ def pyramid(t: Theme) -> Canvas:
     c.heading(20, 36, "Testing pyramid", "Solid layers run in CI today · dashed layers are planned")
     layers = [
         ("Load · stress · chaos", "k6, kill the ledger mid-saga", "Phase 3–5", None),
-        ("End-to-end", "Playwright: sign in → KYC → open account; 401, CSRF, HttpOnly", None, "play"),
+        ("End-to-end", "Playwright: sign in → KYC → accounts → transfer; 401, CSRF, HttpOnly", None, "play"),
         ("Contract", "Spectral + OWASP, buf, Avro generator, OpenAPI → TS client drift", None, "stack"),
-        ("Integration", "Testcontainers PostgreSQL: MeApi and AccountApi with MockMvc", None, "db"),
+        ("Integration", "Testcontainers PostgreSQL: accounts, holds under concurrency, saga, recovery", None, "db"),
         ("Architecture", "ArchUnit: hexagonal layers in customer, ledger, payment", None, "stack"),
         ("Unit", "Go · Rust · Python · TS · Java · Kotlin (Money, Iban, KYC, session, OIDC)", None, "bolt"),
     ]
@@ -507,7 +511,7 @@ PHASES = [
      "every service runs; CI green"),
     (2, "Walking skeleton", "done", ["OIDC BFF gateway", "KYC + open account", "Playwright E2E"],
      "sign in → account in E2E"),
-    (3, "Transfer saga", "planned", ["Saga + outbox/inbox", "Rust fraud gRPC", "Chaos + concurrency"],
+    (3, "Transfer saga", "progress", ["Saga, recovery, reviews", "Rust fraud gRPC, relay", "Notify, DLQ, chaos: next"],
      "no lost or double money"),
     (4, "Read side and ML", "planned", ["CQRS projections", "Statements", "ONNX fraud model"],
      "projections = ledger totals"),
@@ -520,32 +524,36 @@ PHASES = [
 
 def roadmap(t: Theme) -> Canvas:
     c = Canvas(W, 470, t, "Roadmap",
-               "Six phases. Phase 1 Foundations and Phase 2 Walking skeleton are done. Phases 3 Transfer "
-               "saga, 4 Read side and ML, 5 Hardening and 6 Documentation are planned.")
-    c.heading(20, 36, "Roadmap", "Six phases · two done · no dates promised")
+               "Six phases. Phase 1 Foundations and Phase 2 Walking skeleton are done. Phase 3 Transfer "
+               "saga is in progress. Phases 4 Read side and ML, 5 Hardening and 6 Documentation are "
+               "planned.")
+    c.heading(20, 36, "Roadmap", "Six phases · two done, one in progress · no dates promised")
     # three columns x two rows, connected by a track
     cw, chh = 268, 170
     xs = [20, 306, 592]
     ys = [100, 286]
     ty = 84
     c.add(f'<line x1="40" y1="{ty}" x2="840" y2="{ty}" stroke="{t.border}" stroke-width="3" stroke-linecap="round"/>')
-    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * 2 / 6:.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
+    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * 2.5 / 6:.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
           f'stroke-width="3" stroke-linecap="round"/>')
     for i, (n, title, status, items, gate) in enumerate(PHASES):
         x = xs[i % 3]
         y = ys[i // 3]
         done = status == "done"
-        color = readable(ACCENT["done"], "#FFFFFF") if done else ACCENT["planned"]
+        progress = status == "progress"
+        color = (readable(ACCENT["done"], "#FFFFFF") if done
+                 else readable(ACCENT["edge"], "#FFFFFF") if progress else ACCENT["planned"])
         dx = 40 + 800 * (i + 0.5) / 6
-        c.add(f'<circle cx="{dx:.1f}" cy="{ty}" r="9" fill="{color if done else t.panel}" stroke="{color}" stroke-width="2.5"/>')
-        c.text(dx, ty + 4, str(n), 11, "#FFFFFF" if done else color, 800, "middle")
-        c.rect(x, y, cw, chh, r=14, fill=t.card, stroke=color if done else t.border, sw=1.4,
-               dash=None if done else "6 4", shadow=True)
-        c.add(f'<circle cx="{x + 30}" cy="{y + 30}" r="16" fill="{color}" fill-opacity="{0.18 if not done else 1}"/>')
-        c.text(x + 30, y + 36, str(n), 15, "#FFFFFF" if done else color, 800, "middle")
+        c.add(f'<circle cx="{dx:.1f}" cy="{ty}" r="9" fill="{color if done or progress else t.panel}" stroke="{color}" stroke-width="2.5"/>')
+        c.text(dx, ty + 4, str(n), 11, "#FFFFFF" if done or progress else color, 800, "middle")
+        c.rect(x, y, cw, chh, r=14, fill=t.card, stroke=color if done or progress else t.border, sw=1.4,
+               dash=None if done or progress else "6 4", shadow=True)
+        c.add(f'<circle cx="{x + 30}" cy="{y + 30}" r="16" fill="{color}" fill-opacity="{1 if done or progress else 0.18}"/>')
+        c.text(x + 30, y + 36, str(n), 15, "#FFFFFF" if done or progress else color, 800, "middle")
         c.text(x + 56, y + 27, f"Phase {n}", 12, t.muted, 700)
         c.text(x + 56, y + 44, title, 15, t.text, 800)
-        c.pill(x + cw - 12, y + 28, "Done" if done else "Planned", color, 11, solid=done, anchor="end")
+        c.pill(x + cw - 12, y + 28, "Done" if done else "In progress" if progress else "Planned", color, 11,
+               solid=done or progress, anchor="end")
         for j, it in enumerate(items):
             iy = y + 74 + j * 20
             c.add(f'<circle cx="{x + 22}" cy="{iy - 4}" r="3" fill="{color}"/>')

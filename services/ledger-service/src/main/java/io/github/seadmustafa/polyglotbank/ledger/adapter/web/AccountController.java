@@ -9,14 +9,16 @@ import io.github.seadmustafa.polyglotbank.ledger.domain.Account;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Balances;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Currency;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -37,9 +39,18 @@ class AccountController {
   private final AccountService accounts;
   private final FundingService funding;
 
-  AccountController(AccountService accounts, FundingService funding) {
+  private final boolean demoFundingEnabled;
+  private final BigDecimal demoFundingMax;
+
+  AccountController(
+      AccountService accounts,
+      FundingService funding,
+      @Value("${polyglot-bank.demo-funding.enabled:false}") boolean demoFundingEnabled,
+      @Value("${polyglot-bank.demo-funding.max-amount:10000}") BigDecimal demoFundingMax) {
     this.accounts = accounts;
     this.funding = funding;
+    this.demoFundingEnabled = demoFundingEnabled;
+    this.demoFundingMax = demoFundingMax;
   }
 
   /** Request body of POST /v1/accounts. */
@@ -126,6 +137,13 @@ class AccountController {
       @PathVariable UUID accountId,
       @RequestHeader("Idempotency-Key") @Pattern(regexp = "^[A-Za-z0-9_-]{16,64}$") String idempotencyKey,
       @Valid @RequestBody DepositRequest body) {
+    // Test money exists only in local demos; elsewhere the endpoint does not exist.
+    if (!demoFundingEnabled) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    }
+    if (new BigDecimal(body.amount()).compareTo(demoFundingMax) > 0) {
+      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+    }
     var funded =
         funding.fund(
             new FundingService.Fund(

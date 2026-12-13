@@ -57,3 +57,7 @@ polyglot-bank:
     read-timeout: 2s
   accounts:
     max-open-per-customer: 4
+  demo-funding:
+    # Adds test money to a customer's own account. Off by default; Compose turns it on locally.
+    enabled: ${DEMO_FUNDING_ENABLED:false}
+    max-amount: 10000

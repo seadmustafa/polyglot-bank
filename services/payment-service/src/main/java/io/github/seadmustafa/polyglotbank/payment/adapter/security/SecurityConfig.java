@@ -27,6 +27,8 @@ class SecurityConfig {
                     .permitAll()
                     .requestMatchers("/v1/transfers/**")
                     .hasRole("customer")
+                    .requestMatchers("/v1/fraud/reviews/**")
+                    .hasRole("analyst")
                     .anyRequest()
                     .denyAll())
         .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(keycloakRoles())))

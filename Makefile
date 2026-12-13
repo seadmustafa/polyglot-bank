@@ -7,7 +7,7 @@ COMPOSE := docker compose --env-file .env -f platform/compose/compose.yaml
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
-env: ## Create .env with random secrets (once)
+env: ## Create .env with random secrets, or add any new ones to an existing .env
 	./scripts/generate-env.sh
 
 up: ## Start the infrastructure (Postgres, Kafka, Keycloak, Vault, observability)

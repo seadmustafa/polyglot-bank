@@ -6,8 +6,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * Payment service: accepts transfers and orchestrates the transfer saga.
  *
- * <p>Phase 1 ships the runnable shell and the {@code IdempotencyKey} value object. The saga, its
- * outbox and the fraud client arrive in Phase 3.
+ * <p>Runs the transfer saga (fraud screening over gRPC, ledger holds, settlement, compensation),
+ * writes its events to the outbox, resumes stalled transfers and serves analyst reviews.
  */
 @SpringBootApplication
 public class PaymentServiceApplication {

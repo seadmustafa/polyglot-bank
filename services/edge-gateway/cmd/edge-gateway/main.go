@@ -94,5 +94,6 @@ func upstreamRoutes(u config.Upstreams) ([]proxy.Route, error) {
 		{Prefix: "/v1/me", Upstream: customer},
 		{Prefix: "/v1/accounts", Upstream: ledger},
 		{Prefix: "/v1/transfers", Upstream: payment},
+		{Prefix: "/v1/fraud/reviews", Upstream: payment},
 	}, nil
 }

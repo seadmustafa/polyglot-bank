@@ -247,17 +247,36 @@ jobs:
       - name: Build and start the stack
         run: |
           $COMPOSE up -d --build --wait --wait-timeout 900 \
-            postgres valkey keycloak mailpit customer-service ledger-service edge-gateway web-app
+            postgres valkey keycloak mailpit kafka schema-registry kafka-connect \
+            customer-service ledger-service payment-service fraud-service edge-gateway web-app
       - name: Wait until every service is ready
         run: |
           for url in http://localhost:8080/health/ready \
                      http://localhost:8081/actuator/health/readiness \
                      http://localhost:8083/actuator/health/readiness \
+                     http://localhost:8082/actuator/health/readiness \
+                     http://localhost:8084/health/ready \
                      http://localhost:5173/auth/session; do
             for i in $(seq 1 60); do
               curl -fsS "$url" >/dev/null && break
               [ "$i" = 60 ] && { echo "not ready: $url"; exit 1; }
               sleep 3
+            done
+          done
+      - name: Create topics, register schemas and outbox connectors
+        run: |
+          $COMPOSE run --rm kafka-init
+          $COMPOSE run --rm schema-registry-init
+          $COMPOSE run --rm kafka-connect-init
+      - name: Outbox connectors are running
+        run: |
+          for c in polyglot-customer-outbox polyglot-ledger-outbox polyglot-payment-outbox; do
+            for i in $(seq 1 30); do
+              status=$(curl -fsS "http://localhost:8092/connectors/$c/status" || true)
+              echo "$status" | grep -q '"state":"FAILED"' && { echo "$c failed: $status"; exit 1; }
+              [ "$(echo "$status" | grep -o '"state":"RUNNING"' | wc -l)" -ge 2 ] && { echo "$c running"; break; }
+              [ "$i" = 30 ] && { echo "$c not running: $status"; exit 1; }
+              sleep 2
             done
           done
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -277,6 +296,15 @@ jobs:
           set -a; . ../../.env; set +a
           pnpm lint
           pnpm test
+      - name: Transfer events reached Kafka through the outbox relay
+        run: |
+          for topic in customer.events ledger.events payment.events; do
+            count=$($COMPOSE exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+              --bootstrap-server kafka:9092 --topic "$topic" --from-beginning \
+              --timeout-ms 15000 2>/dev/null | wc -l)
+            echo "$topic: $count event(s)"
+            [ "$count" -gt 0 ] || { echo "no events on $topic"; exit 1; }
+          done
       - name: Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

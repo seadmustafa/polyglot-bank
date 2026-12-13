@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Currency;
 import java.util.HexFormat;
@@ -50,6 +51,8 @@ public class TransferService {
 
   public record Transfer(
       UUID transferId,
+      String ownerSubject,
+      UUID customerId,
       UUID sourceAccountId,
       String destinationIban,
       Money amount,
@@ -113,6 +116,8 @@ public class TransferService {
             appendEvent("TransferInitiated", id, now, command);
             return new Transfer(
                 id,
+                command.ownerSubject(),
+                command.customerId(),
                 command.sourceAccountId(),
                 command.destinationIban(),
                 command.amount(),
@@ -139,30 +144,189 @@ public class TransferService {
       boolean fallback,
       Map<String, Object> detail) {
     return tx.execute(
+        status -> applyTransition(transferId, next, failureReason, fraudScore, fallback, detail));
+  }
+
+  /** Holds a transfer for an analyst and opens its review, in one transaction. */
+  public Transfer holdForReview(
+      UUID transferId,
+      double score,
+      List<String> reasonCodes,
+      String modelVersion,
+      boolean fallback,
+      Map<String, Object> detail) {
+    return tx.execute(
         status -> {
-          Transfer current = findById(transferId, true).orElseThrow(TransferNotFoundException::new);
-          if (!current.state().canTransitionTo(next)) {
-            throw new InvalidTransferTransitionException(current.state(), next);
+          Transfer held =
+              applyTransition(transferId, TransferState.HELD_FOR_REVIEW, null, score, fallback, detail);
+          jdbc.sql(
+                  """
+                  INSERT INTO fraud_reviews (transfer_id, score, reason_codes, model_version, held_at)
+                  VALUES (:id, :score, :codes, :model, :now)
+                  """)
+              .param("id", transferId)
+              .param("score", Math.clamp(score, 0.0, 1.0))
+              .param("codes", String.join(",", reasonCodes))
+              .param("model", modelVersion == null || modelVersion.isBlank() ? null : modelVersion)
+              .param("now", Timestamp.from(held.updatedAt()))
+              .update();
+          return held;
+        });
+  }
+
+  /** An analyst's verdict on a held transfer: approve resumes the saga, reject ends it. */
+  public Review decideReview(UUID transferId, boolean approve, String note, String analyst) {
+    return tx.execute(
+        status -> {
+          Review review =
+              reviews("WHERE r.transfer_id = :id FOR UPDATE OF r", 1, transferId).stream()
+                  .findFirst()
+                  .orElseThrow(TransferNotFoundException::new);
+          if (review.decision() != null) {
+            throw new InvalidTransferTransitionException(TransferState.HELD_FOR_REVIEW, TransferState.HELD_FOR_REVIEW);
           }
           Instant now = clock.instant();
           jdbc.sql(
                   """
-                  UPDATE transfers
-                  SET state = :state, failure_reason = :reason, fraud_score = COALESCE(:score, fraud_score),
-                      fraud_fallback = fraud_fallback OR :fallback, updated_at = :now
-                  WHERE id = :id
+                  UPDATE fraud_reviews
+                  SET decision = :decision, note = :note, decided_by = :analyst, decided_at = :now
+                  WHERE transfer_id = :id
                   """)
-              .param("state", next.name())
-              .param("reason", failureReason)
-              .param("score", fraudScore)
-              .param("fallback", fallback)
+              .param("decision", approve ? "APPROVE" : "REJECT")
+              .param("note", note)
+              .param("analyst", analyst)
               .param("now", Timestamp.from(now))
               .param("id", transferId)
               .update();
-          appendStep(transferId, next, "COMPLETED", detail, now);
-          appendEvent("TransferStateChanged", transferId, now, Map.of("state", next.name()));
-          return findById(transferId, false).orElseThrow(TransferNotFoundException::new);
+          applyTransition(
+              transferId,
+              approve ? TransferState.RESERVING : TransferState.REJECTED,
+              approve ? null : "REVIEW_REJECTED",
+              null,
+              false,
+              Map.of("decision", approve ? "APPROVE" : "REJECT", "analyst", analyst, "note", note));
+          return reviews("WHERE r.transfer_id = :id", 1, transferId).getFirst();
         });
+  }
+
+  /** Reviews waiting for a decision, oldest first. */
+  public List<Review> pendingReviews(int limit) {
+    return reviews("WHERE r.decision IS NULL ORDER BY r.held_at, r.transfer_id LIMIT :limit", limit, null);
+  }
+
+  /** In-flight transfers that have not moved for {@code olderThan}, oldest first. */
+  public List<InFlight> staleInFlight(Duration olderThan, int limit) {
+    return jdbc.sql(
+            """
+            SELECT id, updated_at FROM transfers
+            WHERE state IN ('INITIATED', 'SCREENING', 'RESERVING', 'SETTLING')
+              AND updated_at < :cutoff
+            ORDER BY updated_at
+            LIMIT :limit
+            """)
+        .param("cutoff", Timestamp.from(clock.instant().minus(olderThan)))
+        .param("limit", limit)
+        .query((rs, row) -> new InFlight(rs.getObject("id", UUID.class), rs.getTimestamp("updated_at").toInstant()))
+        .list();
+  }
+
+  /**
+   * Takes a stale transfer for recovery. Only one caller wins: the update matches only while the
+   * transfer still carries the timestamp the caller saw.
+   */
+  public boolean claim(InFlight transfer) {
+    return jdbc.sql(
+                """
+                UPDATE transfers SET updated_at = :now
+                WHERE id = :id AND updated_at = :seen
+                  AND state IN ('INITIATED', 'SCREENING', 'RESERVING', 'SETTLING')
+                """)
+            .param("now", Timestamp.from(clock.instant()))
+            .param("id", transfer.transferId())
+            .param("seen", Timestamp.from(transfer.updatedAt()))
+            .update()
+        == 1;
+  }
+
+  public Optional<Transfer> find(UUID transferId) {
+    return findById(transferId, false);
+  }
+
+  public record InFlight(UUID transferId, Instant updatedAt) {}
+
+  public record Review(
+      UUID transferId,
+      Money amount,
+      double score,
+      List<String> reasonCodes,
+      String modelVersion,
+      Instant heldAt,
+      String decision,
+      String decidedBy,
+      Instant decidedAt) {}
+
+  private List<Review> reviews(String where, int limit, UUID transferId) {
+    var query =
+        jdbc.sql(
+            """
+            SELECT r.*, t.amount, t.currency
+            FROM fraud_reviews r JOIN transfers t ON t.id = r.transfer_id
+            """
+                + where);
+    if (transferId != null) {
+      query = query.param("id", transferId);
+    }
+    if (where.contains(":limit")) {
+      query = query.param("limit", limit);
+    }
+    return query
+        .query(
+            (rs, row) -> {
+              String codes = rs.getString("reason_codes");
+              Timestamp decidedAt = rs.getTimestamp("decided_at");
+              return new Review(
+                  rs.getObject("transfer_id", UUID.class),
+                  new Money(rs.getBigDecimal("amount"), Currency.getInstance(rs.getString("currency"))),
+                  rs.getDouble("score"),
+                  codes.isEmpty() ? List.of() : List.of(codes.split(",")),
+                  rs.getString("model_version"),
+                  rs.getTimestamp("held_at").toInstant(),
+                  rs.getString("decision"),
+                  rs.getString("decided_by"),
+                  decidedAt == null ? null : decidedAt.toInstant());
+            })
+        .list();
+  }
+
+  private Transfer applyTransition(
+      UUID transferId,
+      TransferState next,
+      String failureReason,
+      Double fraudScore,
+      boolean fallback,
+      Map<String, Object> detail) {
+    Transfer current = findById(transferId, true).orElseThrow(TransferNotFoundException::new);
+    if (!current.state().canTransitionTo(next)) {
+      throw new InvalidTransferTransitionException(current.state(), next);
+    }
+    Instant now = clock.instant();
+    jdbc.sql(
+            """
+            UPDATE transfers
+            SET state = :state, failure_reason = :reason, fraud_score = COALESCE(:score, fraud_score),
+                fraud_fallback = fraud_fallback OR :fallback, updated_at = :now
+            WHERE id = :id
+            """)
+        .param("state", next.name())
+        .param("reason", failureReason)
+        .param("score", fraudScore)
+        .param("fallback", fallback)
+        .param("now", Timestamp.from(now))
+        .param("id", transferId)
+        .update();
+    appendStep(transferId, next, "COMPLETED", detail, now);
+    appendEvent("TransferStateChanged", transferId, now, Map.of("state", next.name()));
+    return findById(transferId, false).orElseThrow(TransferNotFoundException::new);
   }
 
   public Transfer get(String ownerSubject, UUID transferId) {
@@ -222,6 +386,8 @@ public class TransferService {
               Transfer transfer = map(rs, row);
               return new Transfer(
                   transfer.transferId(),
+                  transfer.ownerSubject(),
+                  transfer.customerId(),
                   transfer.sourceAccountId(),
                   transfer.destinationIban(),
                   transfer.amount(),
@@ -308,6 +474,8 @@ public class TransferService {
     Currency currency = Currency.getInstance(rs.getString("currency"));
     return new Transfer(
         rs.getObject("id", UUID.class),
+        rs.getString("owner_subject"),
+        rs.getObject("customer_id", UUID.class),
         rs.getObject("source_account_id", UUID.class),
         rs.getString("destination_iban"),
         new Money(rs.getBigDecimal("amount"), currency),

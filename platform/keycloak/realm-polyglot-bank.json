@@ -61,6 +61,10 @@
         "description": "Platform administrator"
       },
       {
+        "name": "ledger-commands",
+        "description": "Service role: place, commit and release ledger holds (payment-service only)"
+      },
+      {
         "name": "default-roles-polyglot-bank",
         "description": "Roles every new user receives",
         "composite": true,
@@ -155,6 +159,51 @@
             "introspection.token.claim": "true"
           }
         }
+      ]
+    },
+    {
+      "clientId": "pb-payment",
+      "name": "Polyglot Bank payment service",
+      "description": "Confidential service client: client-credentials tokens for ledger commands and saga recovery.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${PB_PAYMENT_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "attributes": {
+        "access.token.lifespan": "300"
+      },
+      "defaultClientScopes": [
+        "roles",
+        "basic"
+      ],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "polyglot-bank-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-pb-payment",
+      "enabled": true,
+      "serviceAccountClientId": "pb-payment",
+      "realmRoles": [
+        "ledger-commands"
       ]
     }
   ]

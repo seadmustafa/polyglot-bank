@@ -32,6 +32,8 @@ class TransferOrchestratorTest {
     Transfer replayed =
         new Transfer(
             UUID.randomUUID(),
+            "customer-subject",
+            UUID.randomUUID(),
             sourceAccountId,
             "TR000000000000000000000000",
             amount,

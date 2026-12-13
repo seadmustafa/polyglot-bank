@@ -25,10 +25,17 @@ problem documents.
 - Browser → gateway only, over HTTPS with an httpOnly session cookie.
 - Gateway → services: REST described in [`contracts/openapi`](../contracts/openapi).
 - Payment → fraud: gRPC described in [`contracts/proto`](../contracts/proto), 50 ms deadline.
-- Everything else: Avro events on Kafka, described in [`contracts/avro`](../contracts/avro), keyed
-  by aggregate id. Each topic has `.retry` and `.dlq` companions.
+- Payment → ledger: REST hold commands (`/v1/ledger/reservations`) under payment-service's own
+  client-credentials identity, idempotent per transfer ([ADR 9](adr/0009-synchronous-ledger-commands-and-saga-recovery.md)).
+- Events: each service writes an outbox row in the same transaction as its change; Debezium relays
+  it to Kafka, keyed by aggregate id. Payloads are JSON on the wire today; the Avro schemas in
+  [`contracts/avro`](../contracts/avro) are registered and validated, and Avro serialisation is
+  planned. Each topic has `.retry` and `.dlq` companions.
 
 ## Transfer saga (Phase 3)
+
+A recovery job resumes any transfer in `INITIATED`, `SCREENING`, `RESERVING` or `SETTLING` that
+has not moved for 30 seconds.
 
 ```mermaid
 stateDiagram-v2
@@ -39,9 +46,9 @@ stateDiagram-v2
     SCREENING --> REJECTED: decline
     HELD_FOR_REVIEW --> RESERVING: analyst approves
     HELD_FOR_REVIEW --> REJECTED: analyst rejects
-    RESERVING --> SETTLING: FundsReserved
-    RESERVING --> FAILED: FundsReservationRejected
-    SETTLING --> COMPLETED: ReservationCommitted
+    RESERVING --> SETTLING: hold placed
+    RESERVING --> FAILED: hold refused
+    SETTLING --> COMPLETED: hold committed
     SETTLING --> FAILED: commit rejected, hold released
     COMPLETED --> [*]
     REJECTED --> [*]

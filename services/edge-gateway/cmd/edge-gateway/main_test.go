@@ -21,7 +21,7 @@ func TestUpstreamRoutes(t *testing.T) {
 		Ledger:   "http://ledger:8083",
 		Payment:  "http://payment:8082",
 	})
-	if err != nil || len(routes) != 3 || routes[0].Prefix != "/v1/me" || routes[1].Upstream.Host != "ledger:8083" || routes[2].Upstream.Host != "payment:8082" {
+	if err != nil || len(routes) != 4 || routes[0].Prefix != "/v1/me" || routes[1].Upstream.Host != "ledger:8083" || routes[2].Upstream.Host != "payment:8082" || routes[3].Prefix != "/v1/fraud/reviews" {
 		t.Fatalf("routes = %+v, %v", routes, err)
 	}
 }

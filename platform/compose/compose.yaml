@@ -192,6 +192,7 @@ services:
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "true"
       PB_GATEWAY_CLIENT_SECRET: ${PB_GATEWAY_CLIENT_SECRET:?run make env}
+      PB_PAYMENT_CLIENT_SECRET: ${PB_PAYMENT_CLIENT_SECRET:?run make env}
     volumes:
       - ../keycloak/realm-polyglot-bank.json:/opt/keycloak/data/import/realm-polyglot-bank.json:ro
     ports: ["127.0.0.1:8180:8080"]
@@ -301,6 +302,9 @@ services:
       LEDGER_SERVICE_URL: http://ledger-service:8083
       FRAUD_SERVICE_HOST: fraud-service
       FRAUD_SERVICE_PORT: "9090"
+      SERVICE_CLIENT_ID: pb-payment
+      SERVICE_CLIENT_SECRET: ${PB_PAYMENT_CLIENT_SECRET:?run make env}
+      SERVICE_TOKEN_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/token
     ports: ["127.0.0.1:8082:8082"]
 
   ledger-service:
@@ -317,6 +321,7 @@ services:
       OIDC_ISSUER: http://localhost:8180/realms/polyglot-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/certs
       CUSTOMER_SERVICE_URL: http://customer-service:8081
+      DEMO_FUNDING_ENABLED: "true"   # local demo only: lets customers add test money
     ports: ["127.0.0.1:8083:8083"]
 
   fraud-service:
