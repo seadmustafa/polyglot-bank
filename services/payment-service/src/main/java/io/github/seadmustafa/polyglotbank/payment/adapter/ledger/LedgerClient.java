@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -126,8 +127,15 @@ public class LedgerClient {
   }
 
   private String problemCode(String body) {
-    var tree = json.readTree(body);
-    return tree != null && tree.hasNonNull("code") ? tree.get("code").stringValue() : "";
+    if (body == null || body.isBlank()) {
+      return "";
+    }
+    try {
+      var tree = json.readTree(body);
+      return tree != null && tree.hasNonNull("code") ? tree.get("code").stringValue() : "";
+    } catch (JacksonException e) {
+      return "";
+    }
   }
 
   public record Reservation(String status) {}

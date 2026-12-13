@@ -98,7 +98,7 @@ public class ServiceTokenProvider {
   public static final class ServiceTokenUnavailableException extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
-    ServiceTokenUnavailableException(String message, Throwable cause) {
+    public ServiceTokenUnavailableException(String message, Throwable cause) {
       super(message, cause);
     }
   }
