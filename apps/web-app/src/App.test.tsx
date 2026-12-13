@@ -263,6 +263,108 @@ describe('edge cases', () => {
   })
 })
 
+describe('transfers', () => {
+  beforeEach(() => {
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn(), search: '', origin: window.location.origin })
+  })
+
+  const problem = (status: number, detail: string) =>
+    new Response(JSON.stringify({ title: 'Error', status, detail }), {
+      status,
+      headers: { 'Content-Type': 'application/problem+json' },
+    })
+
+  function withFundedAccount(state: ReturnType<typeof fakeGateway>['state']) {
+    state.accounts.push({
+      accountId: '22222222-2222-4222-8222-000000000001',
+      iban: 'TR970099900000001000000001',
+      currency: 'TRY',
+      status: 'ACTIVE',
+      availableBalance: { amount: '100.0000', currency: 'TRY' },
+      bookedBalance: { amount: '100.0000', currency: 'TRY' },
+      openedAt: '2026-12-12T10:00:00Z',
+    })
+  }
+
+  it('normalises the IBAN, trims the reference and sends one idempotency key', async () => {
+    const user = userEvent.setup()
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withFundedAccount(state)
+    render(<App fetchImpl={fetchImpl} />)
+
+    await user.type(await screen.findByLabelText('Destination IBAN'), 'tr97 0099 9000 0000 1000 0000 02')
+    await user.type(screen.getByLabelText(/Amount/), '12.50')
+    await user.type(screen.getByLabelText('Reference (optional)'), '  Rent  ')
+    await user.click(screen.getByRole('button', { name: 'Send transfer' }))
+
+    expect(await screen.findByText(/Transfer .* is COMPLETED/)).toBeInTheDocument()
+    const sent = state.transfers.at(0)
+    expect(sent?.destinationIban).toBe('TR970099900000001000000002')
+    expect(sent?.reference).toBe('Rent')
+    const post = state.requests.find((r) => r.method === 'POST' && r.url.endsWith('/v1/transfers'))
+    expect(post?.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it('shows refusals of a transfer and of demo funds', async () => {
+    const user = userEvent.setup()
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withFundedAccount(state)
+    const refusing = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request
+      const path = new URL(req.url).pathname
+      if (req.method === 'POST' && path === '/v1/transfers') return problem(409, 'The transfer could not be completed.')
+      if (req.method === 'POST' && path.endsWith('/deposits')) return problem(404, 'Demo funding is off.')
+      return fetchImpl(input)
+    }) as unknown as typeof fetch
+    render(<App fetchImpl={refusing} />)
+
+    await user.type(await screen.findByLabelText('Destination IBAN'), 'TR970099900000001000000002')
+    await user.type(screen.getByLabelText(/Amount/), '5')
+    await user.click(screen.getByRole('button', { name: 'Send transfer' }))
+    expect(await screen.findByText('The transfer could not be completed.')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText(/Add demo funds to/), '10')
+    await user.click(screen.getByRole('button', { name: 'Add demo funds' }))
+    expect(await screen.findByText('Demo funding is off.')).toBeInTheDocument()
+  })
+
+  it('explains when there is no account to send from, and when history cannot load', async () => {
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withFundedAccount(state)
+    const account = state.accounts.at(0)
+    if (account) account.status = 'FROZEN'
+    const failing = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request
+      if (new URL(req.url).pathname === '/v1/transfers') return problem(503, 'Transfers are unavailable.')
+      return fetchImpl(input)
+    }) as unknown as typeof fetch
+    render(<App fetchImpl={failing} />)
+
+    expect(await screen.findByText('Open an active account before sending a transfer.')).toBeInTheDocument()
+    expect(await screen.findByText('Transfers are unavailable.', {}, { timeout: 4000 })).toBeInTheDocument()
+  })
+
+  it('keeps polling while a transfer is in flight', async () => {
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withFundedAccount(state)
+    const transfer = {
+      transferId: '33333333-3333-4333-8333-333333333333',
+      sourceAccountId: '22222222-2222-4222-8222-000000000001',
+      destinationIban: 'TR970099900000001000000002',
+      amount: { amount: '5.0000', currency: 'TRY' },
+      state: 'RESERVING',
+      createdAt: '2026-12-13T08:00:00Z',
+      updatedAt: '2026-12-13T08:00:00Z',
+    }
+    state.transfers.push(transfer)
+    render(<App fetchImpl={fetchImpl} />)
+
+    expect(await screen.findByRole('row', { name: /RESERVING/ })).toBeInTheDocument()
+    transfer.state = 'COMPLETED'
+    expect(await screen.findByRole('row', { name: /COMPLETED/ }, { timeout: 5000 })).toBeInTheDocument()
+  })
+})
+
 describe('formatting', () => {
   it('formats decimal strings exactly and groups IBANs', () => {
     // Intl separates the currency code with a no-break space.

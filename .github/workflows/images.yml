@@ -31,7 +31,7 @@ jobs:
         include:
           - { name: edge-gateway, context: ., file: services/edge-gateway/Dockerfile }
           - { name: notification-service, context: ., file: services/notification-service/Dockerfile }
-          - { name: fraud-service, context: services/fraud-service, file: services/fraud-service/Dockerfile }
+          - { name: fraud-service, context: ., file: services/fraud-service/Dockerfile }
           - { name: insights-service, context: services/insights-service, file: services/insights-service/Dockerfile }
           - { name: ledger-service, context: ., file: services/ledger-service/Dockerfile }
           - { name: payment-service, context: ., file: services/payment-service/Dockerfile }
