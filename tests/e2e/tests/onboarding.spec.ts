@@ -32,7 +32,7 @@ test('a new customer verifies identity, funds two accounts and completes a trans
   await expect(row).toContainText('0.00')
 
   await page.getByRole('button', { name: 'Open account' }).click()
-  await expect(page.getByRole('row', { name: /^TR\d\d 0099/ })).toHaveCount(2)
+  await expect(page.getByRole('row', { name: /^TR\d\d 0099.*ACTIVE/ })).toHaveCount(2)
   const rows = page.getByRole('row')
   const sourceRow = rows.nth(1)
   const destinationRow = rows.nth(2)
@@ -52,7 +52,7 @@ test('a new customer verifies identity, funds two accounts and completes a trans
 
   // A reload keeps the session, accounts and transfer history.
   await page.reload()
-  await expect(page.getByRole('row', { name: /^TR\d\d 0099/ })).toHaveCount(2)
+  await expect(page.getByRole('row', { name: /^TR\d\d 0099.*ACTIVE/ })).toHaveCount(2)
   await expect(page.getByRole('row', { name: /COMPLETED/ })).toBeVisible()
 
   await page.getByRole('button', { name: 'Sign out' }).click()
