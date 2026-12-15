@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { createUser } from '../keycloak'
+import { subjectsFor } from '../mailpit'
 
 test('a new customer verifies identity, funds two accounts and completes a transfer', async ({ page }) => {
   const user = await createUser('journey')
@@ -49,6 +50,15 @@ test('a new customer verifies identity, funds two accounts and completes a trans
   await page.getByRole('button', { name: 'Send transfer' }).click()
   await expect(page.getByRole('status')).toContainText(/is COMPLETED/)
   await expect(page.getByRole('row', { name: /COMPLETED/ })).toBeVisible()
+
+  // The transfer's events travel outbox → Debezium → Kafka → notification-service, which shows
+  // a notification and e-mails it (Mailpit catches the mail locally).
+  const notifications = page.getByRole('list', { name: 'Latest notifications' })
+  await expect(notifications).toContainText('Transfer sent', { timeout: 45_000 })
+  await expect(notifications).toContainText('Identity verified')
+  await expect
+    .poll(() => subjectsFor(user.username), { timeout: 45_000 })
+    .toEqual(expect.arrayContaining(['Transfer sent', 'Identity verified', 'Welcome to Polyglot Bank']))
 
   // A reload keeps the session, accounts and transfer history.
   await page.reload()

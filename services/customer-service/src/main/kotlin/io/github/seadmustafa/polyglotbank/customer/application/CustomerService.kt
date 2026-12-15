@@ -41,6 +41,13 @@ class CustomerService(
      * Submits documents for verification. The stub provider answers synchronously; a real
      * provider would answer through a callback, handled in a later phase.
      */
+    /**
+     * Contact details for another service acting under its own identity (the notification
+     * service). Events never carry personal data, so it asks here when it needs to reach someone.
+     */
+    @Transactional(readOnly = true)
+    fun contact(customerId: UUID): Customer = customers.findById(customerId) ?: throw CustomerNotFoundException()
+
     @Transactional
     fun submitKyc(
         identity: Identity,
@@ -54,6 +61,9 @@ class CustomerService(
         return updated.copy(version = customer.version + 1)
     }
 }
+
+/** No customer has this id. */
+class CustomerNotFoundException : RuntimeException("No such customer")
 
 /** Another request changed the customer first; the client may retry. */
 class ConcurrentUpdateException : RuntimeException("The customer was changed by another request")

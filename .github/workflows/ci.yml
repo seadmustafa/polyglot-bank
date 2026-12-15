@@ -31,6 +31,17 @@ jobs:
     defaults:
       run:
         working-directory: ${{ matrix.module }}
+    services:
+      # notification-service's store tests run against a real PostgreSQL.
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throw-away test container, never reachable from outside
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      NOTIFICATION_TEST_DSN: postgres://postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -244,11 +255,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Generate secrets
         run: ./scripts/generate-env.sh
-      - name: Build and start the stack
+      - name: Start the infrastructure and create topics and schemas
+        run: |
+          $COMPOSE up -d --wait --wait-timeout 600 \
+            postgres valkey keycloak mailpit kafka schema-registry kafka-connect
+          $COMPOSE run --rm kafka-init
+          $COMPOSE run --rm schema-registry-init
+      - name: Build and start the services
         run: |
           $COMPOSE up -d --build --wait --wait-timeout 900 \
-            postgres valkey keycloak mailpit kafka schema-registry kafka-connect \
-            customer-service ledger-service payment-service fraud-service edge-gateway web-app
+            customer-service ledger-service payment-service fraud-service notification-service edge-gateway web-app
       - name: Wait until every service is ready
         run: |
           for url in http://localhost:8080/health/ready \
@@ -256,6 +272,7 @@ jobs:
                      http://localhost:8083/actuator/health/readiness \
                      http://localhost:8082/actuator/health/readiness \
                      http://localhost:8084/health/ready \
+                     http://localhost:8086/health/ready \
                      http://localhost:5173/auth/session; do
             for i in $(seq 1 60); do
               curl -fsS "$url" >/dev/null && break
@@ -263,11 +280,8 @@ jobs:
               sleep 3
             done
           done
-      - name: Create topics, register schemas and outbox connectors
-        run: |
-          $COMPOSE run --rm kafka-init
-          $COMPOSE run --rm schema-registry-init
-          $COMPOSE run --rm kafka-connect-init
+      - name: Register the outbox connectors
+        run: $COMPOSE run --rm kafka-connect-init
       - name: Outbox connectors are running
         run: |
           for c in polyglot-customer-outbox polyglot-ledger-outbox polyglot-payment-outbox; do
@@ -304,6 +318,20 @@ jobs:
               --timeout-ms 15000 2>/dev/null | wc -l)
             echo "$topic: $count event(s)"
             [ "$count" -gt 0 ] || { echo "no events on $topic"; exit 1; }
+          done
+      - name: Chaos journeys (ledger and Kafka outages mid-transfer)
+        working-directory: tests/e2e
+        run: |
+          set -a; . ../../.env; set +a
+          CHAOS=1 pnpm exec playwright test tests/chaos.spec.ts
+      - name: Nothing was dead-lettered
+        run: |
+          for topic in customer.events.dlq payment.events.dlq; do
+            count=$($COMPOSE exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+              --bootstrap-server kafka:9092 --topic "$topic" --from-beginning \
+              --timeout-ms 5000 2>/dev/null | wc -l)
+            echo "$topic: $count"
+            [ "$count" -eq 0 ] || { echo "events were dead-lettered on $topic"; exit 1; }
           done
       - name: Playwright report
         if: failure()

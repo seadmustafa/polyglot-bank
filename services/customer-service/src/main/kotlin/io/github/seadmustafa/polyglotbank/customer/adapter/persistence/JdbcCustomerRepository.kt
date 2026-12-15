@@ -30,6 +30,19 @@ class JdbcCustomerRepository(
             .optional()
             .orElse(null)
 
+    override fun findById(id: UUID): Customer? =
+        jdbc
+            .sql(
+                """
+                SELECT id, subject, email, display_name, kyc_status, kyc_manual_review,
+                       kyc_rejection_reason, created_at, version
+                FROM customers WHERE id = :id
+                """.trimIndent(),
+            ).param("id", id)
+            .query(RowMapper { rs, _ -> map(rs) })
+            .optional()
+            .orElse(null)
+
     override fun insertIfAbsent(customer: Customer): Boolean {
         val status = KycColumns.of(customer.kycStatus)
         val now = Timestamp.from(customer.createdAt)

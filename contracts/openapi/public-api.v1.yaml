@@ -34,6 +34,8 @@ tags:
     description: History, served by the read side (CQRS)
   - name: Fraud review
     description: Back-office review of held transfers
+  - name: Notifications
+    description: Messages about the customer's identity check and transfers
 
 paths:
   /auth/login:
@@ -633,6 +635,52 @@ paths:
           $ref: "#/components/responses/InternalError"
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/notifications:
+    get:
+      tags: [Notifications]
+      operationId: listNotifications
+      summary: List the signed-in customer's notifications
+      description: |
+        Returns the latest notifications, newest first. The same messages are also sent by e-mail.
+        Notifications are produced from Kafka events, so a new one can take a few seconds to appear.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, format: int32, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: The customer's notifications.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items: { $ref: "#/components/schemas/Notification" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503":
+          description: Notifications are temporarily unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/fraud/reviews:
     get:
       tags: [Fraud review]
@@ -1035,6 +1083,22 @@ components:
           REJECTED,
           FAILED,
         ]
+
+    Notification:
+      type: object
+      additionalProperties: false
+      required: [notificationId, kind, title, body, createdAt]
+      properties:
+        notificationId: { $ref: "#/components/schemas/Uuid" }
+        kind:
+          type: string
+          maxLength: 40
+          pattern: "^[A-Za-z]+$"
+          description: Event that caused it, for example TransferCompleted or KycApproved.
+        title: { type: string, maxLength: 200, pattern: "^[^<>]*$" }
+        body: { type: string, maxLength: 1000, pattern: "^[^<>]*$" }
+        transferId: { $ref: "#/components/schemas/Uuid" }
+        createdAt: { type: string, format: date-time, maxLength: 35 }
 
     Transfer:
       type: object

@@ -17,7 +17,10 @@ up: ## Start the infrastructure (Postgres, Kafka, Keycloak, Vault, observability
 APPS := customer-service payment-service ledger-service fraud-service insights-service notification-service edge-gateway web-app
 
 up-all: ## Start the infrastructure and every service (web app on http://localhost:5173)
-	$(COMPOSE) --profile apps up -d --build --wait postgres valkey kafka schema-registry kafka-connect keycloak vault otel-lgtm mailpit $(APPS)
+	$(COMPOSE) up -d --wait postgres valkey kafka schema-registry kafka-connect keycloak vault otel-lgtm mailpit
+	$(COMPOSE) run --rm kafka-init
+	$(COMPOSE) run --rm schema-registry-init
+	$(COMPOSE) --profile apps up -d --build --wait $(APPS)
 	$(MAKE) init
 
 init: ## Create Kafka topics and the Vault transit key (idempotent)
@@ -54,6 +57,14 @@ test-jvm:
 e2e: ## Run the Playwright journeys against a running stack (make up-all first)
 	cd tests/e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium && \
 	  set -a && . ../../.env && set +a && pnpm test
+
+chaos: ## Stop the ledger and Kafka during transfers and check nothing is lost (make up-all first)
+	cd tests/e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium && \
+	  set -a && . ../../.env && set +a && CHAOS=1 COMPOSE="$(COMPOSE) --profile apps" pnpm exec playwright test tests/chaos.spec.ts
+
+replay-dlq: ## Send dead-lettered events back to their topic: make replay-dlq TOPIC=payment.events
+	@test -n "$(TOPIC)" || (echo "usage: make replay-dlq TOPIC=payment.events" && exit 1)
+	$(COMPOSE) --profile apps run --rm notification-service replay-dlq $(TOPIC)
 
 lint-contracts: ## Lint OpenAPI, Protobuf and Avro contracts
 	cd contracts && pnpm install --frozen-lockfile && pnpm lint

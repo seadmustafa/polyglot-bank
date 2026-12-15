@@ -308,6 +308,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's notifications
+         * @description Returns the latest notifications, newest first. The same messages are also sent by e-mail.
+         *     Notifications are produced from Kafka events, so a new one can take a few seconds to appear.
+         */
+        get: operations["listNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/fraud/reviews": {
         parameters: {
             query?: never;
@@ -417,6 +438,16 @@ export interface components {
         };
         /** @enum {string} */
         TransferState: "INITIATED" | "SCREENING" | "HELD_FOR_REVIEW" | "RESERVING" | "SETTLING" | "COMPLETED" | "REJECTED" | "FAILED";
+        Notification: {
+            notificationId: components["schemas"]["Uuid"];
+            /** @description Event that caused it, for example TransferCompleted or KycApproved. */
+            kind: string;
+            title: string;
+            body: string;
+            transferId?: components["schemas"]["Uuid"];
+            /** Format: date-time */
+            createdAt: string;
+        };
         Transfer: {
             transferId: components["schemas"]["Uuid"];
             sourceAccountId: components["schemas"]["Uuid"];
@@ -1182,6 +1213,48 @@ export interface operations {
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listNotifications: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's notifications. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "RateLimit-Limit": components["headers"]["RateLimitLimit"];
+                    "RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
+                    "RateLimit-Reset": components["headers"]["RateLimitReset"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Notification"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            /** @description Notifications are temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

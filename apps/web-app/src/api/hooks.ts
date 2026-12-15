@@ -87,6 +87,21 @@ export function useTransfers(enabled: boolean) {
   })
 }
 
+/** The customer's notifications. They come from Kafka events, so the list refreshes on its own. */
+export function useNotifications(enabled: boolean) {
+  const { api } = useApi()
+  return useQuery({
+    queryKey: ['notifications'],
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await api.GET('/v1/notifications', { params: { query: { limit: 10 } } })
+      if (error || !data) throw error ?? new Error('No notifications response')
+      return data.items
+    },
+    refetchInterval: 5000,
+  })
+}
+
 export function useCreateTransfer() {
   const { api } = useApi()
   const queryClient = useQueryClient()

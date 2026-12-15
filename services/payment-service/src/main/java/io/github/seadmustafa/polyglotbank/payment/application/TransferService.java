@@ -325,7 +325,13 @@ public class TransferService {
         .param("id", transferId)
         .update();
     appendStep(transferId, next, "COMPLETED", detail, now);
-    appendEvent("TransferStateChanged", transferId, now, Map.of("state", next.name()));
+    appendEvent(
+        "TransferStateChanged",
+        transferId,
+        now,
+        failureReason == null
+            ? Map.of("state", next.name())
+            : Map.of("state", next.name(), "failureReason", failureReason));
     return findById(transferId, false).orElseThrow(TransferNotFoundException::new);
   }
 

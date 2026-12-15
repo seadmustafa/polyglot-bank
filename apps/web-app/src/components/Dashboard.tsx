@@ -2,6 +2,7 @@ import type { SessionState } from '../api/client'
 import { problemMessage } from '../api/client'
 import { useAccounts, useLogout, useProfile } from '../api/hooks'
 import { AccountsCard } from './AccountsCard'
+import { NotificationsCard } from './NotificationsCard'
 import { ProfileCard } from './ProfileCard'
 import { TransfersCard } from './TransfersCard'
 
@@ -28,6 +29,7 @@ export function Dashboard({ session }: { session: SessionState }) {
         </p>
       )}
       {profile.data && <ProfileCard customer={profile.data} />}
+      {profile.data && <NotificationsCard />}
 
       {accounts.isError && (
         <p role="alert" className="error">

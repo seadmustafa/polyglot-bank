@@ -15,7 +15,9 @@ import java.time.Clock
 
 /**
  * Every /v1 call needs a valid access token from Keycloak (signature, issuer, audience and
- * expiry are checked by Spring Security) and the `customer` realm role. The service is
+ * expiry are checked by Spring Security) and the `customer` realm role. `/internal` lookups are
+ * for other services' own identities with the `customer-contact` role; the gateway never routes
+ * them. The service is
  * stateless and token-authenticated, so cookie-based CSRF protection does not apply here; the
  * gateway enforces CSRF for the browser.
  */
@@ -28,6 +30,8 @@ class SecurityConfig {
                 it
                     .requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus")
                     .permitAll()
+                    .requestMatchers("/internal/**")
+                    .hasRole("customer-contact")
                     .requestMatchers("/v1/**")
                     .hasRole("customer")
                     .anyRequest()

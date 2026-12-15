@@ -193,6 +193,7 @@ services:
       KC_METRICS_ENABLED: "true"
       PB_GATEWAY_CLIENT_SECRET: ${PB_GATEWAY_CLIENT_SECRET:?run make env}
       PB_PAYMENT_CLIENT_SECRET: ${PB_PAYMENT_CLIENT_SECRET:?run make env}
+      PB_NOTIFICATION_CLIENT_SECRET: ${PB_NOTIFICATION_CLIENT_SECRET:?run make env}
     volumes:
       - ../keycloak/realm-polyglot-bank.json:/opt/keycloak/data/import/realm-polyglot-bank.json:ro
     ports: ["127.0.0.1:8180:8080"]
@@ -267,6 +268,7 @@ services:
       UPSTREAM_CUSTOMER: http://customer-service:8081
       UPSTREAM_LEDGER: http://ledger-service:8083
       UPSTREAM_PAYMENT: http://payment-service:8082
+      UPSTREAM_NOTIFICATION: http://notification-service:8086
     ports: ["127.0.0.1:8080:8080"]
 
   customer-service:
@@ -344,9 +346,21 @@ services:
   notification-service:
     <<: *app
     build: { context: ../.., dockerfile: services/notification-service/Dockerfile }
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      mailpit: { condition: service_started }
     environment:
       <<: *app-env
       LISTEN_ADDR: ":8086"
+      DATABASE_URL: postgres://notification_svc@postgres:5432/notification_db?sslmode=disable
+      PGPASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      KAFKA_BOOTSTRAP: kafka:9092
+      SMTP_ADDR: mailpit:1025
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      OIDC_INTERNAL_BASE: http://keycloak:8080/realms/polyglot-bank
+      SERVICE_CLIENT_ID: pb-notification
+      PB_NOTIFICATION_CLIENT_SECRET: ${PB_NOTIFICATION_CLIENT_SECRET:?run make env}
     ports: ["127.0.0.1:8086:8086"]
 
   web-app:

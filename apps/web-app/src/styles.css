@@ -31,3 +31,8 @@ th, td { text-align: left; padding: 0.4rem 0.25rem; border-bottom: 1px solid #dd
 .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 [data-state='APPROVED'] { color: #0a7d32; }
 [data-state='REJECTED'] { color: #b42318; }
+.notifications { list-style: none; padding: 0; margin: 0; }
+.notifications li { padding: 0.5rem 0; border-top: 1px solid #eef0f3; }
+.notifications li:first-child { border-top: 0; }
+.notifications span { display: block; }
+.notifications time { color: #5b6573; font-size: 0.85rem; }

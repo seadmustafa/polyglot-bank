@@ -10,6 +10,7 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
     kycStatus,
     accounts: [] as Record<string, unknown>[],
     transfers: [] as Record<string, unknown>[],
+    notifications: [] as Record<string, unknown>[],
     requests: [] as Request[],
   }
   const json = (status: number, body: unknown, type = 'application/json') =>
@@ -72,6 +73,7 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
       return json(201, account)
     }
     if (path === '/v1/transfers' && req.method === 'GET') return json(200, { items: state.transfers })
+    if (path === '/v1/notifications') return json(200, { items: state.notifications })
     if (path === '/v1/transfers' && req.method === 'POST') {
       const body = (await req.json()) as {
         sourceAccountId: string
@@ -362,6 +364,45 @@ describe('transfers', () => {
     expect(await screen.findByRole('row', { name: /RESERVING/ })).toBeInTheDocument()
     transfer.state = 'COMPLETED'
     expect(await screen.findByRole('row', { name: /COMPLETED/ }, { timeout: 5000 })).toBeInTheDocument()
+  })
+})
+
+describe('notifications', () => {
+  beforeEach(() => {
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn(), search: '', origin: window.location.origin })
+  })
+
+  it('lists notifications and says when there are none', async () => {
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    render(<App fetchImpl={fetchImpl} />)
+    expect(await screen.findByText('Nothing new. Messages about your transfers appear here.')).toBeInTheDocument()
+
+    state.notifications.push({
+      notificationId: '44444444-4444-4444-8444-444444444444',
+      kind: 'TransferCompleted',
+      title: 'Transfer sent',
+      body: 'You sent 20.00 TRY to •••• 0002.',
+      transferId: '33333333-3333-4333-8333-333333333333',
+      createdAt: '2026-12-15T10:00:00Z',
+    })
+    const list = await screen.findByRole('list', { name: 'Latest notifications' }, { timeout: 7000 })
+    expect(list).toHaveTextContent('Transfer sent')
+    expect(list).toHaveTextContent('You sent 20.00 TRY to •••• 0002.')
+  }, 10000)
+
+  it('shows when notifications cannot load', async () => {
+    const { fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    const failing = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request
+      if (new URL(req.url).pathname === '/v1/notifications')
+        return new Response(JSON.stringify({ title: 'Error', status: 503, detail: 'Notifications are unavailable.' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/problem+json' },
+        })
+      return fetchImpl(input)
+    }) as unknown as typeof fetch
+    render(<App fetchImpl={failing} />)
+    expect(await screen.findByText('Notifications are unavailable.', {}, { timeout: 5000 })).toBeInTheDocument()
   })
 })
 
