@@ -2,7 +2,7 @@
 COMPOSE := docker compose --env-file .env -f platform/compose/compose.yaml
 
 .DEFAULT_GOAL := help
-.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e lint-contracts scan
+.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e chaos replay-dlq lint-contracts scan
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'

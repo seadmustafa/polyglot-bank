@@ -96,13 +96,14 @@ type CustomerService struct {
 
 // CustomerID implements Customers.
 func (c *CustomerService) CustomerID(ctx context.Context, authorization string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/me", nil)
+	// The URL is fixed configuration; only the caller's own token is forwarded (token relay).
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/me", nil) // #nosec G704 -- fixed upstream URL from config, not request input
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Authorization", authorization)
 	req.Header.Set("Accept", "application/json")
-	res, err := c.HTTP.Do(req)
+	res, err := c.HTTP.Do(req) // #nosec G704 -- see above: fixed upstream URL
 	if err != nil {
 		return "", err
 	}

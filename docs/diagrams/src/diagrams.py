@@ -62,8 +62,9 @@ def architecture(t: Theme) -> Canvas:
                "The payment service runs the transfer saga: fraud scoring over gRPC in the Rust fraud "
                "service, then holds and settlement in the ledger under its own service identity. "
                "Each service owns a PostgreSQL database and writes events to an outbox table that "
-               "Debezium relays to Kafka. Notification and insights consumers are planned for "
-               "phases 3 and 4.")
+               "Debezium relays to Kafka. The Go notification service consumes customer and payment "
+               "events and sends e-mails and in-app notifications; the insights consumer is planned "
+               "for phase 4.")
     pc = planned_color(t)
     c.heading(20, 36, "Architecture and service communication",
               "What runs today, and what the next phases add (dashed cards)")
@@ -103,8 +104,7 @@ def architecture(t: Theme) -> Canvas:
            accent=LANG["Python"], lines=("CQRS read side, statements",), store="insights_db",
            planned="Phase 4")
     c.card(cols[1], r2, cw, ch, "notification-service", "Go · net/http", icon="go",
-           accent=LANG["Go"], lines=("e-mail and live updates",), store="notification_db",
-           planned="Phase 3")
+           accent=LANG["Go"], lines=("e-mail + in-app, retry/DLQ",), store="notification_db + inbox")
     c.card(cols[2], r2, cw, ch, "fraud-service", "Rust · axum · tokio", icon="rust",
            accent=LANG["Rust"], lines=("rule-based transfer scoring", "gRPC on :9090, stateless"))
 
@@ -156,8 +156,9 @@ def architecture(t: Theme) -> Canvas:
     c.text(cols[2] - gap / 2, 456, "holds", 12, ACCENT["core"], 700, "middle")
     c.arrow([(604, 714), (560, 714)], ACCENT["messaging"], dashed=True)
     c.text(582, 706, "CDC", 12, ACCENT["messaging"], 700, "middle")
-    for x_, label in ((gx1, "ledger.events · Phase 4"), (gx2, "payment.events · Phase 3")):
-        c.arrow([(x_, 686), (x_, r2 + ch)], pc, dashed=True, label=label, at=(x_, 658))
+    c.arrow([(gx1, 686), (gx1, r2 + ch)], pc, dashed=True, label="ledger.events · Phase 4", at=(gx1, 658))
+    c.arrow([(gx2, 686), (gx2, r2 + ch)], ACCENT["messaging"], dashed=True,
+            label="customer + payment.events", at=(gx2, 658))
 
     return c
 
@@ -346,9 +347,10 @@ def events(t: Theme) -> Canvas:
                "Producers write events to an outbox table in the same transaction as their state change: "
                "customer-service (registration and KYC), ledger-service (accounts, deposits and holds) and "
                "payment-service (transfer states). Debezium reads each outbox through logical replication "
-               "and publishes to Kafka. Fraud decision events and all consumers are planned. Every topic "
-               "has a .retry and a .dlq companion.")
-    c.heading(20, 36, "Event flow", "Outbox → Debezium → Kafka is live · consumers come next")
+               "and publishes to Kafka. notification-service consumes customer and payment events through "
+               "an inbox; failures go to .retry topics and, after four attempts, to .dlq. The insights "
+               "consumer is planned.")
+    c.heading(20, 36, "Event flow", "Outbox → Debezium → Kafka → consumers, with retry and dead-letter topics")
     pc = planned_color(t)
     col = t.text if t.name == "light" else "#CBD5E1"
     # producers
@@ -385,7 +387,7 @@ def events(t: Theme) -> Canvas:
     cons = [
         ("ledger-service", "openjdk", LANG["Java"], "ledger.commands (if commands go async)", "later"),
         ("payment-service", "openjdk", LANG["Java"], "fraud.decisions (case updates)", "later"),
-        ("notification-service", "go", LANG["Go"], "customer.events, payment.events", "Phase 3"),
+        ("notification-service", "go", LANG["Go"], "customer.events, payment.events", None),
         ("insights-service", "python", LANG["Python"], "ledger.events, payment.events", "Phase 4"),
     ]
     for i, (name, icon, color, tp, plan) in enumerate(cons):
@@ -395,9 +397,9 @@ def events(t: Theme) -> Canvas:
     # retry/dlq explanation
     ry = 528
     c.rect(20, ry, 840, 54, r=10, fill=ACCENT["security"], opacity=t.tint, stroke=ACCENT["security"], sw=0.8)
-    c.text(36, ry + 22, "On failure (with consumers, Phase 3): topic → topic.retry (back-off) → topic.dlq (kept 28 days for replay).",
+    c.text(36, ry + 22, "On failure: topic → topic.retry (2 s, 10 s, 50 s) → topic.dlq (kept 28 days) → make replay-dlq",
            12, t.text, 600)
-    c.text(36, ry + 41, "Topics and DLQs: platform/kafka/create-topics.sh · connectors: platform/kafka/register-outbox-connectors.sh",
+    c.text(36, ry + 41, "Malformed events go straight to .dlq · the inbox makes redelivery and replay safe (ADR 0010)",
            12, t.muted)
     return c
 
@@ -407,12 +409,12 @@ def events(t: Theme) -> Canvas:
 # ------------------------------------------------------------------------------------------------
 def pipeline(t: Theme) -> Canvas:
     c = Canvas(W, 558, t, "DevSecOps pipeline",
-               "Every push and pull request runs four GitHub Actions workflows: CI builds and tests each "
+               "Every push and pull request runs five GitHub Actions workflows (including docs checks): CI builds and tests each "
                "language, lints contracts, boots the platform with Docker Compose and runs Playwright "
-               "journeys, then SonarQube Cloud checks the quality gate. Security runs gitleaks, Semgrep, "
+               "journeys and chaos journeys, then SonarQube Cloud checks the quality gate. Security runs gitleaks, Semgrep, "
                "Trivy, Checkov, hadolint and dependency review. CodeQL analyses six languages. On main, "
                "images are scanned, get an SBOM, are pushed to GHCR and signed with cosign.")
-    c.heading(20, 36, "DevSecOps pipeline", "Four workflows on every pull request · all actions pinned by SHA")
+    c.heading(20, 36, "DevSecOps pipeline", "Five workflows on every pull request · all actions pinned by SHA")
     col = t.text if t.name == "light" else "#CBD5E1"
     langs = [("Go ×3 modules", "go", LANG["Go"], "gofmt · vet · race tests · golangci-lint · gosec · govulncheck"),
              ("Rust", "rust", LANG["Rust"], "fmt · clippy -D warnings · tests · cargo-deny"),
@@ -440,7 +442,7 @@ def pipeline(t: Theme) -> Canvas:
     y2 = 392
     c.zone(20, y2, 840, 82, "Then, in ci.yml", ACCENT["cicd"])
     stages = [("Contracts", "Spectral · buf · Avro"), ("Compose boots", "health checks pass"),
-              ("Playwright E2E", "sign-in → KYC → transfer"), ("SonarQube Cloud", "quality gate")]
+              ("Playwright E2E", "journey + chaos"), ("SonarQube Cloud", "quality gate")]
     x = 34
     for i, (a, b) in enumerate(stages):
         w = 186
@@ -470,12 +472,13 @@ def pyramid(t: Theme) -> Canvas:
     c = Canvas(W, 470, t, "Testing pyramid",
                "From bottom to top: unit tests in every language; architecture tests with ArchUnit; "
                "integration tests with Testcontainers PostgreSQL; contract checks of OpenAPI, Protobuf "
-               "and Avro plus a generated TypeScript client; Playwright end-to-end journeys. Property-based, "
-               "consumer contract, load, stress and chaos tests are planned.")
+               "and Avro plus a generated TypeScript client; Playwright end-to-end and chaos journeys "
+               "(ledger and Kafka outages). Load and stress tests, property-based and consumer contract "
+               "tests are planned.")
     c.heading(20, 36, "Testing pyramid", "Solid layers run in CI today · dashed layers are planned")
     layers = [
-        ("Load · stress · chaos", "k6, kill the ledger mid-saga", "Phase 3–5", None),
-        ("End-to-end", "Playwright: sign in → KYC → accounts → transfer; 401, CSRF, HttpOnly", None, "play"),
+        ("Load · stress", "k6 load, soak and stress tests", "Phase 5", None),
+        ("End-to-end", "Playwright journey + chaos (ledger and Kafka outages); 401, CSRF", None, "play"),
         ("Contract", "Spectral + OWASP, buf, Avro generator, OpenAPI → TS client drift", None, "stack"),
         ("Integration", "Testcontainers PostgreSQL: accounts, holds under concurrency, saga, recovery", None, "db"),
         ("Architecture", "ArchUnit: hexagonal layers in customer, ledger, payment", None, "stack"),
@@ -511,7 +514,7 @@ PHASES = [
      "every service runs; CI green"),
     (2, "Walking skeleton", "done", ["OIDC BFF gateway", "KYC + open account", "Playwright E2E"],
      "sign in → account in E2E"),
-    (3, "Transfer saga", "progress", ["Saga, recovery, reviews", "Rust fraud gRPC, relay", "Notify, DLQ, chaos: next"],
+    (3, "Transfer saga", "done", ["Saga, recovery, reviews", "Fraud gRPC, outbox relay", "Notifications, DLQ, chaos"],
      "no lost or double money"),
     (4, "Read side and ML", "planned", ["CQRS projections", "Statements", "ONNX fraud model"],
      "projections = ledger totals"),
@@ -524,17 +527,16 @@ PHASES = [
 
 def roadmap(t: Theme) -> Canvas:
     c = Canvas(W, 470, t, "Roadmap",
-               "Six phases. Phase 1 Foundations and Phase 2 Walking skeleton are done. Phase 3 Transfer "
-               "saga is in progress. Phases 4 Read side and ML, 5 Hardening and 6 Documentation are "
-               "planned.")
-    c.heading(20, 36, "Roadmap", "Six phases · two done, one in progress · no dates promised")
+               "Six phases. Phase 1 Foundations, Phase 2 Walking skeleton and Phase 3 Transfer saga are "
+               "done. Phases 4 Read side and ML, 5 Hardening and 6 Documentation are planned.")
+    c.heading(20, 36, "Roadmap", "Six phases · three done · no dates promised")
     # three columns x two rows, connected by a track
     cw, chh = 268, 170
     xs = [20, 306, 592]
     ys = [100, 286]
     ty = 84
     c.add(f'<line x1="40" y1="{ty}" x2="840" y2="{ty}" stroke="{t.border}" stroke-width="3" stroke-linecap="round"/>')
-    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * 2.5 / 6:.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
+    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * 3 / 6:.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
           f'stroke-width="3" stroke-linecap="round"/>')
     for i, (n, title, status, items, gate) in enumerate(PHASES):
         x = xs[i % 3]

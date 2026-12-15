@@ -23,10 +23,10 @@ outbox, CQRS and hexagonal architecture fit together in code you can run, test a
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 > [!NOTE]
-> **Status:** Phases 1 and 2 of 6 are done and Phase 3 is **in progress**. You can sign in, verify
-> your identity, open accounts, add demo money and send transfers through the saga, with fraud
-> scoring, analyst review and crash recovery. Notifications, Kafka consumers and the read side are
-> **planned** and marked as such everywhere below.
+> **Status:** Phases 1–3 of 6 are done. You can sign in, verify your identity, open accounts, add
+> demo money and send transfers through the saga, with fraud scoring, analyst review, crash
+> recovery, and notifications by e-mail and in the app. The read side (Phase 4), hardening
+> (Phase 5) and the documentation set (Phase 6) are **planned** and marked as such below.
 
 ## Contents
 
@@ -80,9 +80,14 @@ repository builds a small bank end to end so those gaps can be shown, tested and
   resumes transfers that stopped moving, and ledger holds are idempotent per transfer
   ([`TransferOrchestrator`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/application/TransferOrchestrator.java),
   [`TransferRecovery`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/application/TransferRecovery.java)).
-- **Outbox to Kafka.** Every service writes events in the same transaction as the state change, and
-  Debezium relays them to Kafka
-  ([`register-outbox-connectors.sh`](platform/kafka/register-outbox-connectors.sh)).
+- **Outbox to Kafka, consumed exactly once.** Every service writes events in the same transaction as
+  the state change, Debezium relays them, and the notification service applies each one once
+  through an inbox, with retry and dead-letter topics
+  ([`register-outbox-connectors.sh`](platform/kafka/register-outbox-connectors.sh),
+  [`broker.go`](services/notification-service/internal/broker/broker.go)).
+- **Chaos-tested.** CI stops the ledger in the middle of a transfer and stops Kafka during one, and
+  checks that every transfer finishes once and every event arrives
+  ([`chaos.spec.ts`](tests/e2e/tests/chaos.spec.ts)).
 - **Contracts first.** OpenAPI 3.1, Protobuf and 17 Avro schemas are linted in CI, and the web app's
   typed client is regenerated and diffed against the spec
   ([`contracts/`](contracts)).
@@ -97,7 +102,7 @@ repository builds a small bank end to end so those gaps can be shown, tested and
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.svg">
-  <img src="docs/diagrams/architecture-light.svg" width="880" alt="Architecture. The browser loads the React web app from nginx, which proxies /auth and /v1 to the Go edge gateway. The gateway signs users in with Keycloak, keeps encrypted sessions in Valkey and calls the Kotlin customer service, the Java ledger service and the Java payment service over REST with the user's token; the ledger asks the customer service for KYC status. The payment service scores each transfer with the Rust fraud service over gRPC and places and settles holds in the ledger under its own service identity. Each service has its own PostgreSQL database and an outbox that Debezium relays to Kafka. Notification and insights consumers are planned for phases 3 and 4.">
+  <img src="docs/diagrams/architecture-light.svg" width="880" alt="Architecture. The browser loads the React web app from nginx, which proxies /auth and /v1 to the Go edge gateway. The gateway signs users in with Keycloak, keeps encrypted sessions in Valkey and calls the Kotlin customer service, the Java ledger service and the Java payment service over REST with the user's token; the ledger asks the customer service for KYC status. The payment service scores each transfer with the Rust fraud service over gRPC and places and settles holds in the ledger under its own service identity. Each service has its own PostgreSQL database and an outbox that Debezium relays to Kafka. The Go notification service consumes customer and payment events and sends e-mails and in-app notifications. The insights consumer is planned for phase 4.">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/legend-dark.svg">
@@ -112,10 +117,12 @@ repository builds a small bank end to end so those gaps can be shown, tested and
 | [ledger-service](services/ledger-service) | Java, Spring Boot | 8083 | Done | Accounts, IBANs, double-entry journal and holds (`ledger_db`) |
 | [payment-service](services/payment-service) | Java, Spring Boot | 8082 | Done | Transfer saga, recovery, analyst reviews (`payment_db`) |
 | [fraud-service](services/fraud-service) | Rust, axum, tonic | 8084, gRPC 9090 | Done (rules) | Transfer scoring over gRPC; ML model **Planned (Phase 4)** |
-| [notification-service](services/notification-service) | Go | 8086 | Skeleton | E-mail and live updates **Planned (Phase 3)** |
+| [notification-service](services/notification-service) | Go | 8086 | Done | Notifications from Kafka events: inbox, e-mail, in-app feed (`notification_db`) |
 | [insights-service](services/insights-service) | Python, FastAPI | 8085 | Skeleton | Read models **Planned (Phase 4)** |
 
-More detail: [docs/architecture.md](docs/architecture.md).
+More detail: [architecture](docs/architecture.md) (communication, events, identities, failure
+handling), [operations guide](docs/operations.md) (running, health, dead letters, stuck transfers)
+and [testing](docs/testing.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -131,7 +138,7 @@ One language per workload, each chosen for a property we intend to measure
 | ledger-service | Java | Mature transactions, row locks and exact `BigDecimal` money | [`Money.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Money.java), [`Iban.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Iban.java), [`ReservationService.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/application/ReservationService.java) (row locks; concurrent holds never overdraw) |
 | payment-service | Java | Saga state and its outbox row commit in one local transaction | [`TransferService.java`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/application/TransferService.java) |
 | fraud-service | Rust | On every transfer, so tail latency matters: no GC pauses, memory safety | [`fraud.proto`](contracts/proto/polyglotbank/fraud/v1/fraud.proto), [`lib.rs`](services/fraud-service/src/lib.rs); p99 benchmark **Planned (Phase 5)** |
-| notification-service | Go | Fan-out to many long-lived connections maps onto goroutines | Skeleton; SSE load test **Planned (Phase 5)** |
+| notification-service | Go | Concurrent consumers, dispatcher and API in one small static binary | [`broker.go`](services/notification-service/internal/broker/broker.go), [`mailer.go`](services/notification-service/internal/mailer/mailer.go); push (SSE) **Planned (Phase 5)** |
 | insights-service | Python | Aggregation, reporting and ML tooling live in this ecosystem | Skeleton; projections **Planned (Phase 4)** |
 | web-app | TypeScript | A client generated from OpenAPI catches contract drift at compile time | [`schema.d.ts`](apps/web-app/src/api/schema.d.ts) and the drift check in [`ci.yml`](.github/workflows/ci.yml) |
 
@@ -153,8 +160,9 @@ One language per workload, each chosen for a property we intend to measure
 | Saga recovery | [`TransferRecovery.java`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/application/TransferRecovery.java) | A crash or outage never leaves a transfer, or a hold, stuck | Done |
 | Service identity (client credentials) | [`ServiceTokenProvider.java`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/adapter/security/ServiceTokenProvider.java), [ledger `SecurityConfig`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/adapter/security/SecurityConfig.java) | Only payment-service can move money; a customer token cannot skip the fraud check | Done |
 | Double-entry journal and holds | [`ReservationService.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/application/ReservationService.java) | Every posting balances; available balance = booked − active holds | Done |
-| Inbox (idempotent consumer) | [ADR 0003](docs/adr/0003-hand-built-saga-orchestrator.md) | Redelivered Kafka messages are applied once | Tables exist · consumers **Planned (Phase 3)** |
-| Retry and dead-letter topics | [`create-topics.sh`](platform/kafka/create-topics.sh) | Poison messages do not block a partition | Topics: Done · consumers **Planned (Phase 3)** |
+| Inbox (idempotent consumer) | [`postgres.go`](services/notification-service/internal/store/postgres.go) | Redelivered or replayed Kafka messages are applied once ([ADR 0010](docs/adr/0010-notifications-from-events.md)) | Done |
+| Retry and dead-letter topics, DLQ replay | [`broker.go`](services/notification-service/internal/broker/broker.go), [`create-topics.sh`](platform/kafka/create-topics.sh) | A failing or malformed event never blocks a partition and is never lost | Done |
+| Database as delivery queue | [`mailer.go`](services/notification-service/internal/mailer/mailer.go) | E-mails survive crashes; back-off and a final FAILED state | Done |
 | Fallback on dependency failure | [ADR 0005](docs/adr/0005-fraud-scorer-fallback.md) | Transfers keep flowing when the fraud scorer is down | Done |
 | CQRS read side | [insights-service](services/insights-service) | History and statements without loading the ledger | **Planned (Phase 4)** |
 
@@ -176,11 +184,11 @@ One language per workload, each chosen for a property we intend to measure
   <img src="docs/diagrams/transfer-saga-light.svg" width="880" alt="State machine. INITIATED, then SCREENING with a gRPC call to the Rust fraud service; approve moves to RESERVING, review to HELD_FOR_REVIEW, decline to REJECTED. An analyst approves a held transfer (to RESERVING) or rejects it. RESERVING places a hold in the ledger; a placed hold moves to SETTLING, a rejection to FAILED. SETTLING commits the hold and moves to COMPLETED; a rejected commit moves to FAILED with the hold released. Ledger commands are REST calls under payment-service's own identity, idempotent per transfer. A recovery job claims transfers idle for more than 30 seconds and resumes them.">
 </picture>
 
-### Event flow (relay live; consumers Planned, Phase 3–4)
+### Event flow (Done; insights consumer Planned, Phase 4)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/event-flow-dark.svg">
-  <img src="docs/diagrams/event-flow-light.svg" width="880" alt="Producers write to outbox tables: customer-service (registration and KYC decisions), ledger-service (accounts, deposits, holds) and payment-service (transfer states). Debezium relays outbox rows to the Kafka topics customer.events, ledger.events and payment.events; topics ledger.commands and fraud.decisions also exist. Every topic has retry and dead-letter companions. Consumers in notification and insights services are planned.">
+  <img src="docs/diagrams/event-flow-light.svg" width="880" alt="Producers write to outbox tables: customer-service (registration and KYC decisions), ledger-service (accounts, deposits, holds) and payment-service (transfer states). Debezium relays outbox rows to the Kafka topics customer.events, ledger.events and payment.events; topics ledger.commands and fraud.decisions also exist. notification-service consumes customer and payment events through an inbox; a failed event moves to the retry topic and, after four attempts, to the dead-letter topic, from which it can be replayed. The insights consumer is planned.">
 </picture>
 
 <p align="right"><a href="#top">Back to top</a></p>
@@ -203,6 +211,10 @@ What is in place today, each item linked to where it lives:
   client-credentials token (role `ledger-commands`); analysts (`analyst`) decide held transfers,
   and each decision is stored with the analyst id
   ([ADR 0009](docs/adr/0009-synchronous-ledger-commands-and-saga-recovery.md)).
+- **No personal data in events:** events carry ids and codes; notification-service looks up an
+  e-mail address only when it sends, under its own identity (`pb-notification`, role
+  `customer-contact`) ([ADR 0010](docs/adr/0010-notifications-from-events.md)). E-mail header
+  values are stripped of line breaks.
 - **Demo money is local only:** deposits are off unless `DEMO_FUNDING_ENABLED=true` (set by
   Compose) and capped per request.
 - **Errors:** RFC 9457 problem details without stack traces or messages.
@@ -223,22 +235,24 @@ in [SECURITY.md](SECURITY.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/testing-pyramid-dark.svg">
-  <img src="docs/diagrams/testing-pyramid-light.svg" width="880" alt="Testing pyramid, bottom to top: unit tests in all six languages; ArchUnit architecture tests; Testcontainers PostgreSQL integration tests for accounts, holds under concurrency, the saga and its recovery; contract checks for OpenAPI, Protobuf, Avro and the generated TypeScript client; Playwright end-to-end journeys. Load, stress and chaos tests are planned for phases 3 to 5.">
+  <img src="docs/diagrams/testing-pyramid-light.svg" width="880" alt="Testing pyramid, bottom to top: unit tests in all six languages; ArchUnit architecture tests; Testcontainers PostgreSQL integration tests for accounts, holds under concurrency, the saga and its recovery; contract checks for OpenAPI, Protobuf, Avro and the generated TypeScript client; Playwright end-to-end journeys. Playwright end-to-end and chaos journeys (ledger and Kafka outages). Load and stress tests are planned for phase 5.">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/devsecops-pipeline-dark.svg">
-  <img src="docs/diagrams/devsecops-pipeline-light.svg" width="880" alt="DevSecOps pipeline. ci.yml builds and tests Go (three modules), Rust, Python, TypeScript and the Java and Kotlin services with linters and vulnerability checks, then lints contracts, boots the platform with Docker Compose, runs Playwright journeys and checks the SonarQube Cloud quality gate. security.yml and codeql.yml run gitleaks, Semgrep, Trivy, Checkov, hadolint, dependency review and CodeQL. images.yml on main builds eight images, gates on Trivy, writes a CycloneDX SBOM, pushes to GHCR and signs with cosign.">
+  <img src="docs/diagrams/devsecops-pipeline-light.svg" width="880" alt="DevSecOps pipeline. ci.yml builds and tests Go (three modules), Rust, Python, TypeScript and the Java and Kotlin services with linters and vulnerability checks, then lints contracts, boots the platform with Docker Compose, runs Playwright and chaos journeys and checks the SonarQube Cloud quality gate. security.yml and codeql.yml run gitleaks, Semgrep, Trivy, Checkov, hadolint, dependency review and CodeQL. images.yml on main builds eight images, gates on Trivy, writes a CycloneDX SBOM, pushes to GHCR and signs with cosign.">
 </picture>
 
 **Gates that fail a pull request:** any test, linter or type check; contract lint; generated client
 out of date; Compose platform not healthy; an outbox connector not running or no events reaching
-Kafka; a Playwright journey; the SonarQube Cloud quality gate;
+Kafka; a Playwright or chaos journey; an event in a dead-letter topic; the SonarQube Cloud quality
+gate;
 fixable high or critical vulnerabilities (Trivy); a secret in the history (gitleaks); a stale
 diagram, broken link or Markdown lint error ([`docs.yml`](.github/workflows/docs.yml)).
 
-**Not yet:** property-based tests, consumer-driven contract tests, mutation tests, and load, stress
-and chaos tests **(Planned, Phases 3–5)**.
+**Not yet:** property-based tests, consumer-driven contract tests, mutation tests, load and stress
+tests, and a scheduled chaos suite **(Planned, Phase 5)**. The full list is in
+[docs/testing.md](docs/testing.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -258,17 +272,19 @@ make up-all   # build and start everything, then create topics and the Vault key
 | <http://localhost:5173> | Web app |
 | <http://localhost:8180> | Keycloak (realm `polyglot-bank`) |
 | <http://localhost:3000> | Grafana (LGTM stack) |
-| <http://localhost:8025> | Mailpit |
+| <http://localhost:8025> | Mailpit: every e-mail the bank sends |
 
 **Try it:** open the web app, choose **Sign in** and use **Register** on the Keycloak page to create
 a user. Then pick an identity document, choose **Verify my identity**, pick a currency and choose
 **Open account** twice. Use **Add demo funds** on the first account, then send a transfer to the
-second account's IBAN and watch it reach `COMPLETED`. The KYC step uses a
+second account's IBAN and watch it reach `COMPLETED`. A few seconds later the **Notifications** card
+shows "Transfer sent", and the same message is in Mailpit. The KYC step uses a
 [stub verifier](services/customer-service/src/main/kotlin/io/github/seadmustafa/polyglotbank/customer/adapter/kyc/StubKycVerifier.kt)
 that approves every upload except two reserved test ids, which send the case to review or reject it.
 
 ```bash
 make e2e      # Playwright journeys against the running stack
+make chaos    # stop the ledger and Kafka during transfers; nothing may be lost
 make test     # unit and integration tests for every language
 make down     # stop, keep data   ·   make clean  # stop and delete data
 ```
@@ -288,12 +304,12 @@ services/
   payment-service/       Java: transfer saga, recovery, reviews
   fraud-service/         Rust: fraud scoring over gRPC
   insights-service/      Python: read side (skeleton)
-  notification-service/  Go: notifications (skeleton)
+  notification-service/  Go: notifications, inbox, retry/DLQ, e-mail
 libs/go-platform/        shared Go HTTP server and config helpers
 contracts/               OpenAPI, Protobuf, Avro (+ generator)
 platform/                Compose, Keycloak realm, Kafka topics, Postgres and Vault init
 tests/e2e/               Playwright journeys
-docs/                    architecture, ADRs, diagrams (sources in docs/diagrams/src)
+docs/                    architecture, operations, testing, ADRs, diagrams (sources in docs/diagrams/src)
 ```
 
 **Reading guide.** Follow one request from the browser to the database:
@@ -311,16 +327,16 @@ docs/                    architecture, ADRs, diagrams (sources in docs/diagrams/
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/roadmap-dark.svg">
-  <img src="docs/diagrams/roadmap-light.svg" width="880" alt="Roadmap of six phases. Done: 1 Foundations and 2 Walking skeleton. In progress: 3 Transfer saga. Planned: 4 Read side and ML, 5 Hardening, 6 Documentation.">
+  <img src="docs/diagrams/roadmap-light.svg" width="880" alt="Roadmap of six phases. Done: 1 Foundations, 2 Walking skeleton and 3 Transfer saga. Planned: 4 Read side and ML, 5 Hardening, 6 Documentation.">
 </picture>
 
 | Phase | Delivers | Exit gate | Status |
 | --- | --- | --- | --- |
 | 1. Foundations | Monorepo, contracts, local platform, CI with SonarQube and security scans, a runnable service in every language | Every service starts; CI green | Done ([#1](https://github.com/seadmustafa/polyglot-bank/pull/1)) |
 | 2. Walking skeleton | OIDC BFF gateway, KYC, open an account, web app, Playwright E2E | Sign-in → KYC → account passes in CI | Done ([#9](https://github.com/seadmustafa/polyglot-bank/pull/9)) |
-| 3. Transfer saga | Done: double-entry journal and holds, payment saga with compensation, fraud scoring over gRPC with fallback, analyst review, saga recovery, service identity, outbox relay, concurrency test. Next: notification service, Kafka consumers with inbox, retry and DLQ replay, chaos test | No lost or duplicated money under failure | In progress ([#14](https://github.com/seadmustafa/polyglot-bank/pull/14)) |
+| 3. Transfer saga | Double-entry journal and holds, payment saga with compensation, Rust fraud scoring over gRPC with fallback, analyst review, saga recovery, service identities, outbox relay, notification service with inbox, retry and DLQ, concurrency and chaos tests | No lost or duplicated money under failure | Done ([#14](https://github.com/seadmustafa/polyglot-bank/pull/14)) |
 | 4. Read side and ML | Insights projections, history and statements, fraud-model training and ONNX hand-over | Projections match ledger totals | Planned |
-| 5. Hardening | Performance suite, chaos, DAST and pentest report, Helm on Kubernetes, SLO dashboards | SLOs met under load | Planned |
+| 5. Hardening | k6 performance suite, scheduled chaos, tracing in every service, DAST and pentest report, Helm on Kubernetes, SLO dashboards | SLOs met under load | Planned |
 | 6. Documentation | C4, ER and sequence diagrams, user journeys for every service | Every service documented | Planned |
 
 No dates are promised.
@@ -340,6 +356,7 @@ No dates are promised.
 | [0007](docs/adr/0007-kyc-check-by-token-relay.md) | KYC check by token relay |
 | [0008](docs/adr/0008-sessions-encrypted-in-valkey.md) | Sessions encrypted in Valkey |
 | [0009](docs/adr/0009-synchronous-ledger-commands-and-saga-recovery.md) | Synchronous ledger commands, a service identity and saga recovery |
+| [0010](docs/adr/0010-notifications-from-events.md) | Notifications from events, with an inbox, retry topics and a dead-letter topic |
 
 <p align="right"><a href="#top">Back to top</a></p>
 
