@@ -172,6 +172,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/accounts/{accountId}/deposits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add funds to an account
+         * @description Adds demo funds from the external cash clearing account. The deposit and its balanced
+         *     journal postings are atomic. Reusing an Idempotency-Key replays the original result.
+         */
+        post: operations["depositToAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/accounts/{accountId}/freeze": {
         parameters: {
             query?: never;
@@ -223,12 +246,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List the signed-in customer's transfers
+         * @description Returns the customer's most recent transfers, newest first.
+         */
+        get: operations["listTransfers"];
         put?: never;
         /**
          * Send money to another Polyglot Bank account
-         * @description Returns as soon as the transfer is recorded; the saga then screens, reserves and settles it.
-         *     Follow progress with `GET /v1/transfers/{transferId}` or the notification stream.
+         * @description Records the transfer and runs its current saga attempt. The response includes the latest state;
+         *     use `GET /v1/transfers/{transferId}` to check a transfer that remains in progress or held for review.
          *     Replaying the same `Idempotency-Key` with the same body returns the original response; the
          *     same key with a different body returns 422.
          */
@@ -273,6 +300,27 @@ export interface paths {
          * @description Searches booked transactions for one of the customer's accounts, newest first, with cursor pagination.
          */
         get: operations["listTransactions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's notifications
+         * @description Returns the latest notifications, newest first. The same messages are also sent by e-mail.
+         *     Notifications are produced from Kafka events, so a new one can take a few seconds to appear.
+         */
+        get: operations["listNotifications"];
         put?: never;
         post?: never;
         delete?: never;
@@ -390,6 +438,16 @@ export interface components {
         };
         /** @enum {string} */
         TransferState: "INITIATED" | "SCREENING" | "HELD_FOR_REVIEW" | "RESERVING" | "SETTLING" | "COMPLETED" | "REJECTED" | "FAILED";
+        Notification: {
+            notificationId: components["schemas"]["Uuid"];
+            /** @description Event that caused it, for example TransferCompleted or KycApproved. */
+            kind: string;
+            title: string;
+            body: string;
+            transferId?: components["schemas"]["Uuid"];
+            /** Format: date-time */
+            createdAt: string;
+        };
         Transfer: {
             transferId: components["schemas"]["Uuid"];
             sourceAccountId: components["schemas"]["Uuid"];
@@ -885,6 +943,55 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    depositToAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                /** @description Client-generated key that makes retries safe; a UUID is recommended. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    amount: string;
+                    currency: components["schemas"]["Currency"];
+                };
+            };
+        };
+        responses: {
+            /** @description The updated account. */
+            201: {
+                headers: {
+                    /** @description Whether this request replayed an earlier deposit. */
+                    "Idempotent-Replayed"?: "true" | "false";
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    /** @description The account URL. */
+                    Location?: string;
+                    "RateLimit-Limit": components["headers"]["RateLimitLimit"];
+                    "RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
+                    "RateLimit-Reset": components["headers"]["RateLimitReset"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["IdempotencyConflict"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     freezeAccount: {
         parameters: {
             query?: never;
@@ -956,6 +1063,39 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listTransfers: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's transfers. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "RateLimit-Limit": components["headers"]["RateLimitLimit"];
+                    "RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
+                    "RateLimit-Reset": components["headers"]["RateLimitReset"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Transfer"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     createTransfer: {
         parameters: {
             query?: never;
@@ -973,7 +1113,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Transfer accepted for processing. */
+            /** @description Transfer recorded; the response reports its latest saga state. */
             202: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -994,6 +1134,15 @@ export interface operations {
             422: components["responses"]["IdempotencyConflict"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
+            /** @description A dependent service is temporarily unavailable; retry with the same Idempotency-Key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -1064,6 +1213,48 @@ export interface operations {
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listNotifications: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's notifications. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "RateLimit-Limit": components["headers"]["RateLimitLimit"];
+                    "RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
+                    "RateLimit-Reset": components["headers"]["RateLimitReset"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Notification"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            /** @description Notifications are temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

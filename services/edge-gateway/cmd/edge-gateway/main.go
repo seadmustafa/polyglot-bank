@@ -86,8 +86,19 @@ func upstreamRoutes(u config.Upstreams) ([]proxy.Route, error) {
 	if err != nil {
 		return nil, fmt.Errorf("upstream ledger: %w", err)
 	}
+	payment, err := url.Parse(u.Payment)
+	if err != nil {
+		return nil, fmt.Errorf("upstream payment: %w", err)
+	}
+	notification, err := url.Parse(u.Notification)
+	if err != nil {
+		return nil, fmt.Errorf("upstream notification: %w", err)
+	}
 	return []proxy.Route{
 		{Prefix: "/v1/me", Upstream: customer},
 		{Prefix: "/v1/accounts", Upstream: ledger},
+		{Prefix: "/v1/transfers", Upstream: payment},
+		{Prefix: "/v1/fraud/reviews", Upstream: payment},
+		{Prefix: "/v1/notifications", Upstream: notification},
 	}, nil
 }

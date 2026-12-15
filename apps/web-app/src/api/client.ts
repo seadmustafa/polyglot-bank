@@ -4,6 +4,8 @@ import type { components, paths } from './schema'
 export type Api = Client<paths>
 export type Customer = components['schemas']['Customer']
 export type Account = components['schemas']['Account']
+export type Transfer = components['schemas']['Transfer']
+export type TransferRequest = components['schemas']['TransferRequest']
 export type SessionState = components['schemas']['SessionState']
 export type Problem = components['schemas']['Problem']
 export type Currency = components['schemas']['Currency']

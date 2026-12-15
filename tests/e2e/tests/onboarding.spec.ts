@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { createUser } from '../keycloak'
+import { subjectsFor } from '../mailpit'
 
-test('a new customer signs in, verifies identity, opens an account and signs out', async ({ page }) => {
+test('a new customer verifies identity, funds two accounts and completes a transfer', async ({ page }) => {
   const user = await createUser('journey')
 
   await page.goto('/')
@@ -31,9 +32,38 @@ test('a new customer signs in, verifies identity, opens an account and signs out
   await expect(row).toContainText('ACTIVE')
   await expect(row).toContainText('0.00')
 
-  // A reload keeps the session (httpOnly cookie) and the account.
+  await page.getByRole('button', { name: 'Open account' }).click()
+  await expect(page.getByRole('row', { name: /^TR\d\d 0099.*ACTIVE/ })).toHaveCount(2)
+  const rows = page.getByRole('row')
+  const sourceRow = rows.nth(1)
+  const destinationRow = rows.nth(2)
+  const destinationIban = (await destinationRow.locator('td').first().textContent())?.replaceAll(' ', '')
+  expect(destinationIban).toBeTruthy()
+
+  await page.getByLabel(/Add demo funds to/).first().fill('50.00')
+  await page.getByRole('button', { name: 'Add demo funds' }).first().click()
+  await expect(sourceRow).toContainText('50.00')
+
+  await page.getByLabel('From account').selectOption({ index: 0 })
+  await page.getByLabel('Destination IBAN').fill(destinationIban ?? '')
+  await page.getByLabel(/Amount/).fill('20.00')
+  await page.getByRole('button', { name: 'Send transfer' }).click()
+  await expect(page.getByRole('status')).toContainText(/is COMPLETED/)
+  await expect(page.getByRole('row', { name: /COMPLETED/ })).toBeVisible()
+
+  // The transfer's events travel outbox → Debezium → Kafka → notification-service, which shows
+  // a notification and e-mails it (Mailpit catches the mail locally).
+  const notifications = page.getByRole('list', { name: 'Latest notifications' })
+  await expect(notifications).toContainText('Transfer sent', { timeout: 45_000 })
+  await expect(notifications).toContainText('Identity verified')
+  await expect
+    .poll(() => subjectsFor(user.username), { timeout: 45_000 })
+    .toEqual(expect.arrayContaining(['Transfer sent', 'Identity verified', 'Welcome to Polyglot Bank']))
+
+  // A reload keeps the session, accounts and transfer history.
   await page.reload()
-  await expect(page.getByRole('row', { name: /^TR\d\d 0099/ })).toHaveCount(1)
+  await expect(page.getByRole('row', { name: /^TR\d\d 0099.*ACTIVE/ })).toHaveCount(2)
+  await expect(page.getByRole('row', { name: /COMPLETED/ })).toBeVisible()
 
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible()

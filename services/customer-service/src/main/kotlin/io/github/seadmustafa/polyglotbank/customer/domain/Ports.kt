@@ -1,8 +1,12 @@
 package io.github.seadmustafa.polyglotbank.customer.domain
 
+import java.util.UUID
+
 /** Persistence port for customers. */
 interface CustomerRepository {
     fun findBySubject(subject: String): Customer?
+
+    fun findById(id: UUID): Customer?
 
     /** Inserts unless the subject exists; returns true when a row was inserted. */
     fun insertIfAbsent(customer: Customer): Boolean

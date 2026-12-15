@@ -99,7 +99,7 @@ public class AccountService {
                 outbox.append(opened.opened());
                 return opened;
               });
-      return new Opened(account, Balances.zero(cmd.currency()), false);
+      return new Opened(account, accounts.balances(account.id()), false);
     } catch (ConcurrentDuplicateException e) {
       return replay(cmd).orElseThrow(() -> new IllegalStateException("idempotency key vanished", e));
     }
@@ -107,14 +107,14 @@ public class AccountService {
 
   public List<AccountView> list(String ownerSubject) {
     return accounts.findByOwner(ownerSubject).stream()
-        .map(a -> new AccountView(a, Balances.zero(a.currency())))
+        .map(a -> new AccountView(a, accounts.balances(a.id())))
         .toList();
   }
 
   public Optional<AccountView> get(String ownerSubject, UUID accountId) {
     return accounts
         .findByIdAndOwner(accountId, ownerSubject)
-        .map(a -> new AccountView(a, Balances.zero(a.currency())));
+        .map(a -> new AccountView(a, accounts.balances(a.id())));
   }
 
   private Optional<Opened> replay(OpenAccount cmd) {
@@ -129,7 +129,7 @@ public class AccountService {
                   accounts
                       .findByIdAndOwner(entry.accountId(), cmd.ownerSubject())
                       .orElseThrow(() -> new IllegalStateException("account of an idempotency key is missing"));
-              return new Opened(account, Balances.zero(account.currency()), true);
+              return new Opened(account, accounts.balances(account.id()), true);
             });
   }
 

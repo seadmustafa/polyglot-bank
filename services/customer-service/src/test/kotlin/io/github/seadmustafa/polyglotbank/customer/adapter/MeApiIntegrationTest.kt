@@ -94,6 +94,28 @@ class MeApiIntegrationTest {
     }
 
     @Test
+    fun `only a service with the customer-contact role can look up contact details`() {
+        mvc.perform(get("/v1/me").with(customer("carol"))).andExpect(status().isOk)
+        val id =
+            jdbc
+                .sql("SELECT id::text FROM customers WHERE subject = 'carol'")
+                .query(String::class.java)
+                .single()
+        val notificationService =
+            jwt().jwt { it.subject("service-account-pb-notification") }.authorities(SimpleGrantedAuthority("ROLE_customer-contact"))
+
+        mvc
+            .perform(get("/internal/v1/customers/$id/contact").with(notificationService))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.email").value("carol@example.com"))
+            .andExpect(jsonPath("$.displayName").value("Test carol"))
+        mvc
+            .perform(get("/internal/v1/customers/00000000-0000-4000-8000-000000000000/contact").with(notificationService))
+            .andExpect(status().isNotFound)
+        mvc.perform(get("/internal/v1/customers/$id/contact").with(customer("carol"))).andExpect(status().isForbidden)
+    }
+
+    @Test
     fun `no token is 401 and a token without the customer role is 403`() {
         mvc.perform(get("/v1/me")).andExpect(status().isUnauthorized)
         mvc.perform(get("/v1/me").with(jwt().jwt { it.subject("mallory") })).andExpect(status().isForbidden)

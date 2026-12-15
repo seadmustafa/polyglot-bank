@@ -53,6 +53,12 @@ class AccountServiceTest {
     }
 
     @Override
+    public io.github.seadmustafa.polyglotbank.ledger.domain.Balances balances(UUID accountId) {
+      Account account = rows.stream().filter(a -> a.id().equals(accountId)).findFirst().orElseThrow();
+      return io.github.seadmustafa.polyglotbank.ledger.domain.Balances.zero(account.currency());
+    }
+
+    @Override
     public int countOpenByOwner(String owner) {
       return (int) rows.stream().filter(a -> a.ownerSubject().equals(owner) && a.status() != AccountStatus.CLOSED).count();
     }

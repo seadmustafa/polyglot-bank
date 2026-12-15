@@ -1,6 +1,7 @@
 package io.github.seadmustafa.polyglotbank.customer.adapter.web
 
 import io.github.seadmustafa.polyglotbank.customer.application.ConcurrentUpdateException
+import io.github.seadmustafa.polyglotbank.customer.application.CustomerNotFoundException
 import io.github.seadmustafa.polyglotbank.customer.domain.KycAlreadySubmittedException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ProblemDetail
@@ -20,5 +21,11 @@ class ProblemHandler {
     fun concurrentUpdate(): ProblemDetail =
         ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The profile changed meanwhile; retry the request.").apply {
             title = "Conflict"
+        }
+
+    @ExceptionHandler(CustomerNotFoundException::class)
+    fun customerNotFound(): ProblemDetail =
+        ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "No such customer.").apply {
+            title = "Not Found"
         }
 }

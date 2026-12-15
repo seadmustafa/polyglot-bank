@@ -9,9 +9,17 @@ import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Testcontainers
 class PaymentServiceApplicationTests {
+
+  @Container @ServiceConnection
+  static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18-alpine");
 
   private final HttpClient http = HttpClient.newHttpClient();
 
@@ -33,7 +41,7 @@ class PaymentServiceApplicationTests {
   void errorsNeverLeakStackTraces() throws Exception {
     HttpResponse<String> response = get("/does-not-exist");
 
-    assertThat(response.statusCode()).isEqualTo(404);
+    assertThat(response.statusCode()).isEqualTo(401);
     assertThat(response.body()).doesNotContain("trace", "Exception");
   }
 

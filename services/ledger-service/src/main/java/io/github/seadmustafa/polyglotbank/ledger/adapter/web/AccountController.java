@@ -4,17 +4,21 @@ import io.github.seadmustafa.polyglotbank.ledger.application.AccountService;
 import io.github.seadmustafa.polyglotbank.ledger.application.AccountService.AccountView;
 import io.github.seadmustafa.polyglotbank.ledger.application.AccountService.OpenAccount;
 import io.github.seadmustafa.polyglotbank.ledger.application.AccountService.Opened;
+import io.github.seadmustafa.polyglotbank.ledger.application.FundingService;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Account;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Balances;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Currency;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -33,13 +37,28 @@ import org.springframework.web.server.ResponseStatusException;
 class AccountController {
 
   private final AccountService accounts;
+  private final FundingService funding;
 
-  AccountController(AccountService accounts) {
+  private final boolean demoFundingEnabled;
+  private final BigDecimal demoFundingMax;
+
+  AccountController(
+      AccountService accounts,
+      FundingService funding,
+      @Value("${polyglot-bank.demo-funding.enabled:false}") boolean demoFundingEnabled,
+      @Value("${polyglot-bank.demo-funding.max-amount:10000}") BigDecimal demoFundingMax) {
     this.accounts = accounts;
+    this.funding = funding;
+    this.demoFundingEnabled = demoFundingEnabled;
+    this.demoFundingMax = demoFundingMax;
   }
 
   /** Request body of POST /v1/accounts. */
   record OpenAccountRequest(@NotNull CurrencyCode currency) {}
+
+  record DepositRequest(
+      @NotBlank @Pattern(regexp = "^[0-9]{1,15}(\\.[0-9]{1,4})?$") String amount,
+      @NotNull CurrencyCode currency) {}
 
   /** Currencies the bank offers. */
   enum CurrencyCode {
@@ -110,5 +129,30 @@ class AccountController {
     return ResponseEntity.created(URI.create("/v1/accounts/" + opened.account().id()))
         .header("Idempotent-Replayed", Boolean.toString(opened.replayed()))
         .body(response);
+  }
+
+  @PostMapping("/{accountId}/deposits")
+  ResponseEntity<AccountResponse> deposit(
+      JwtAuthenticationToken auth,
+      @PathVariable UUID accountId,
+      @RequestHeader("Idempotency-Key") @Pattern(regexp = "^[A-Za-z0-9_-]{16,64}$") String idempotencyKey,
+      @Valid @RequestBody DepositRequest body) {
+    // Test money exists only in local demos; elsewhere the endpoint does not exist.
+    if (!demoFundingEnabled) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    }
+    if (new BigDecimal(body.amount()).compareTo(demoFundingMax) > 0) {
+      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+    }
+    var funded =
+        funding.fund(
+            new FundingService.Fund(
+                auth.getName(),
+                accountId,
+                idempotencyKey,
+                Money.of(body.amount(), body.currency().name())));
+    return ResponseEntity.created(URI.create("/v1/accounts/" + accountId))
+        .header("Idempotent-Replayed", Boolean.toString(funded.replayed()))
+        .body(AccountResponse.of(funded.account(), funded.balances()));
   }
 }

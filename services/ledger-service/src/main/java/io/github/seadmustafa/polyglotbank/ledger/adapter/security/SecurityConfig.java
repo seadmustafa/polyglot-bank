@@ -30,6 +30,9 @@ class SecurityConfig {
             auth ->
                 auth.requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus")
                     .permitAll()
+                    // Hold commands come from payment-service's own identity, never a customer.
+                    .requestMatchers("/v1/ledger/**")
+                    .hasRole("ledger-commands")
                     .requestMatchers("/v1/**")
                     .hasRole("customer")
                     .anyRequest()

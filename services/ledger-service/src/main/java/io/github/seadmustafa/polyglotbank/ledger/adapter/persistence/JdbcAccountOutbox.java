@@ -29,7 +29,7 @@ class JdbcAccountOutbox implements AccountOutbox {
     jdbc.sql(
             """
             INSERT INTO outbox (id, aggregatetype, aggregateid, type, payload, occurred_at)
-            VALUES (:id, 'account', :aggregateId, :type, CAST(:payload AS JSONB), :occurredAt)
+            VALUES (:id, 'ledger', :aggregateId, :type, CAST(:payload AS JSONB), :occurredAt)
             """)
         .param("id", UUID.randomUUID())
         .param("aggregateId", event.accountId().toString())

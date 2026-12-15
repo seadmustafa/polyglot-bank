@@ -17,6 +17,18 @@ REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
 SQL
 }
 
+grant_debezium() {
+  local db="$1" owner="$2"
+  psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" \
+    -v owner="$owner" -v db="$db" <<'SQL'
+GRANT CONNECT ON DATABASE :"db" TO debezium;
+GRANT USAGE ON SCHEMA public TO debezium;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO debezium;
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
+  GRANT SELECT ON TABLES TO debezium;
+SQL
+}
+
 create customer_db     customer_svc     "${CUSTOMER_DB_PASSWORD:-}"
 create ledger_db       ledger_svc       "${LEDGER_DB_PASSWORD:-}"
 create payment_db      payment_svc      "${PAYMENT_DB_PASSWORD:-}"
@@ -30,3 +42,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   -v password="${DEBEZIUM_DB_PASSWORD:?DEBEZIUM_DB_PASSWORD is required}" <<'SQL'
 CREATE ROLE debezium LOGIN REPLICATION PASSWORD :'password';
 SQL
+
+grant_debezium customer_db customer_svc
+grant_debezium ledger_db ledger_svc
+grant_debezium payment_db payment_svc

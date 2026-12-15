@@ -2,12 +2,12 @@
 COMPOSE := docker compose --env-file .env -f platform/compose/compose.yaml
 
 .DEFAULT_GOAL := help
-.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e lint-contracts scan
+.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e chaos replay-dlq lint-contracts scan
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
-env: ## Create .env with random secrets (once)
+env: ## Create .env with random secrets, or add any new ones to an existing .env
 	./scripts/generate-env.sh
 
 up: ## Start the infrastructure (Postgres, Kafka, Keycloak, Vault, observability)
@@ -17,11 +17,16 @@ up: ## Start the infrastructure (Postgres, Kafka, Keycloak, Vault, observability
 APPS := customer-service payment-service ledger-service fraud-service insights-service notification-service edge-gateway web-app
 
 up-all: ## Start the infrastructure and every service (web app on http://localhost:5173)
-	$(COMPOSE) --profile apps up -d --build --wait postgres valkey kafka schema-registry kafka-connect keycloak vault otel-lgtm mailpit $(APPS)
+	$(COMPOSE) up -d --wait postgres valkey kafka schema-registry kafka-connect keycloak vault otel-lgtm mailpit
+	$(COMPOSE) run --rm kafka-init
+	$(COMPOSE) run --rm schema-registry-init
+	$(COMPOSE) --profile apps up -d --build --wait $(APPS)
 	$(MAKE) init
 
 init: ## Create Kafka topics and the Vault transit key (idempotent)
 	$(COMPOSE) run --rm kafka-init
+	$(COMPOSE) run --rm schema-registry-init
+	$(COMPOSE) run --rm kafka-connect-init
 	$(COMPOSE) run --rm vault-init
 
 down: ## Stop everything, keep data
@@ -52,6 +57,14 @@ test-jvm:
 e2e: ## Run the Playwright journeys against a running stack (make up-all first)
 	cd tests/e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium && \
 	  set -a && . ../../.env && set +a && pnpm test
+
+chaos: ## Stop the ledger and Kafka during transfers and check nothing is lost (make up-all first)
+	cd tests/e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium && \
+	  set -a && . ../../.env && set +a && CHAOS=1 COMPOSE="$(COMPOSE) --profile apps" pnpm exec playwright test tests/chaos.spec.ts
+
+replay-dlq: ## Send dead-lettered events back to their topic: make replay-dlq TOPIC=payment.events
+	@test -n "$(TOPIC)" || (echo "usage: make replay-dlq TOPIC=payment.events" && exit 1)
+	$(COMPOSE) --profile apps run --rm notification-service replay-dlq $(TOPIC)
 
 lint-contracts: ## Lint OpenAPI, Protobuf and Avro contracts
 	cd contracts && pnpm install --frozen-lockfile && pnpm lint

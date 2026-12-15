@@ -1,6 +1,6 @@
 # 3. Hand-built saga orchestrator
 
-- Status: Accepted
+- Status: Accepted; amended by [ADR 9](0009-synchronous-ledger-commands-and-saga-recovery.md)
 - Date: 2026-12-11
 
 ## Context

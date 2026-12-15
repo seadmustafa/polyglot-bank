@@ -64,8 +64,10 @@ func (o OIDC) JWKSURL() string { return o.InternalBase + "/protocol/openid-conne
 
 // Upstreams are the services the gateway proxies to.
 type Upstreams struct {
-	Customer string
-	Ledger   string
+	Customer     string
+	Ledger       string
+	Payment      string
+	Notification string
 }
 
 // Load reads the configuration from environment variables and applies safe defaults.
@@ -83,8 +85,10 @@ func Load() (Config, error) {
 		ValkeyPassword: os.Getenv("VALKEY_PASSWORD"),
 		SessionSecret:  os.Getenv("SESSION_SECRET"),
 		Upstreams: Upstreams{
-			Customer: strings.TrimRight(envconfig.String("UPSTREAM_CUSTOMER", "http://localhost:8081"), "/"),
-			Ledger:   strings.TrimRight(envconfig.String("UPSTREAM_LEDGER", "http://localhost:8083"), "/"),
+			Customer:     strings.TrimRight(envconfig.String("UPSTREAM_CUSTOMER", "http://localhost:8081"), "/"),
+			Ledger:       strings.TrimRight(envconfig.String("UPSTREAM_LEDGER", "http://localhost:8083"), "/"),
+			Payment:      strings.TrimRight(envconfig.String("UPSTREAM_PAYMENT", "http://localhost:8082"), "/"),
+			Notification: strings.TrimRight(envconfig.String("UPSTREAM_NOTIFICATION", "http://localhost:8086"), "/"),
 		},
 	}
 	cfg.OIDC.InternalBase = strings.TrimRight(envconfig.String("OIDC_INTERNAL_BASE", cfg.OIDC.PublicBase), "/")
@@ -117,11 +121,13 @@ func (c Config) validate() error {
 		errs = append(errs, errors.New("config: SESSION_SECRET must be at least 32 characters"))
 	}
 	for key, raw := range map[string]string{
-		"OIDC_PUBLIC_BASE":   c.OIDC.PublicBase,
-		"OIDC_INTERNAL_BASE": c.OIDC.InternalBase,
-		"APP_BASE_URL":       c.AppBaseURL,
-		"UPSTREAM_CUSTOMER":  c.Upstreams.Customer,
-		"UPSTREAM_LEDGER":    c.Upstreams.Ledger,
+		"OIDC_PUBLIC_BASE":      c.OIDC.PublicBase,
+		"OIDC_INTERNAL_BASE":    c.OIDC.InternalBase,
+		"APP_BASE_URL":          c.AppBaseURL,
+		"UPSTREAM_CUSTOMER":     c.Upstreams.Customer,
+		"UPSTREAM_LEDGER":       c.Upstreams.Ledger,
+		"UPSTREAM_PAYMENT":      c.Upstreams.Payment,
+		"UPSTREAM_NOTIFICATION": c.Upstreams.Notification,
 	} {
 		u, err := url.Parse(raw)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

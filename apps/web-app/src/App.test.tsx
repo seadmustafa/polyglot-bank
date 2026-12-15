@@ -9,6 +9,8 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
   const state = {
     kycStatus,
     accounts: [] as Record<string, unknown>[],
+    transfers: [] as Record<string, unknown>[],
+    notifications: [] as Record<string, unknown>[],
     requests: [] as Request[],
   }
   const json = (status: number, body: unknown, type = 'application/json') =>
@@ -45,9 +47,10 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
     if (path === '/v1/accounts' && req.method === 'GET') return json(200, { items: state.accounts })
     if (path === '/v1/accounts' && req.method === 'POST') {
       const body = (await req.json()) as { currency: string }
+      const accountNumber = state.accounts.length + 1
       const account = {
-        accountId: '22222222-2222-4222-8222-222222222222',
-        iban: 'TR970099900000001000000001',
+        accountId: `22222222-2222-4222-8222-${String(accountNumber).padStart(12, '0')}`,
+        iban: `TR97009990000000100000000${accountNumber}`,
         currency: body.currency,
         status: 'ACTIVE',
         availableBalance: { amount: '0.0000', currency: body.currency },
@@ -56,6 +59,43 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
       }
       state.accounts.push(account)
       return json(201, account)
+    }
+    const depositMatch = path.match(/^\/v1\/accounts\/([^/]+)\/deposits$/)
+    if (depositMatch && req.method === 'POST') {
+      const body = (await req.json()) as { amount: string }
+      const account = state.accounts.find((item) => item.accountId === depositMatch[1])
+      if (!account) return json(404, { title: 'Not Found', status: 404 }, 'application/problem+json')
+      const balance = Number.parseFloat(String((account.availableBalance as { amount: string }).amount))
+      const amount = Number.parseFloat(body.amount)
+      const updatedBalance = (balance + amount).toFixed(4)
+      account.availableBalance = { amount: updatedBalance, currency: account.currency }
+      account.bookedBalance = { amount: updatedBalance, currency: account.currency }
+      return json(201, account)
+    }
+    if (path === '/v1/transfers' && req.method === 'GET') return json(200, { items: state.transfers })
+    if (path === '/v1/notifications') return json(200, { items: state.notifications })
+    if (path === '/v1/transfers' && req.method === 'POST') {
+      const body = (await req.json()) as {
+        sourceAccountId: string
+        destinationIban: string
+        amount: { amount: string; currency: string }
+        reference?: string
+      }
+      const now = new Date().toISOString()
+      const transfer = {
+        transferId: crypto.randomUUID(),
+        ...body,
+        state: 'COMPLETED',
+        createdAt: now,
+        updatedAt: now,
+      }
+      state.transfers.unshift(transfer)
+      return json(202, transfer)
+    }
+    const transferMatch = path.match(/^\/v1\/transfers\/([^/]+)$/)
+    if (transferMatch && req.method === 'GET') {
+      const transfer = state.transfers.find((item) => item.transferId === transferMatch[1])
+      return transfer ? json(200, transfer) : json(404, { title: 'Not Found', status: 404 }, 'application/problem+json')
     }
     if (path === '/auth/logout') return json(200, { logoutUrl: 'http://idp.test/logout' })
     return json(404, { title: 'Not Found', status: 404 }, 'application/problem+json')
@@ -100,6 +140,37 @@ describe('signed in', () => {
     const open = state.requests.find((r) => r.method === 'POST' && r.url.endsWith('/v1/accounts'))
     expect(open?.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
     expect(open?.headers.get('X-CSRF-Token')).toBe('csrf-123')
+  })
+
+  it('funds accounts, sends a transfer, and shows its status and history', async () => {
+    const user = userEvent.setup()
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    render(<App fetchImpl={fetchImpl} />)
+
+    await user.click(await screen.findByRole('button', { name: 'Open account' }))
+    await screen.findByRole('row', { name: /TR97 0099/ })
+    await user.click(screen.getByRole('button', { name: 'Open account' }))
+    await waitFor(() => expect(state.accounts).toHaveLength(2))
+
+    const firstAccount = state.accounts.at(0)
+    const secondAccount = state.accounts.at(1)
+    const depositAmount = screen.getAllByLabelText(/Add demo funds to/).at(0)
+    const depositButton = screen.getAllByRole('button', { name: 'Add demo funds' }).at(0)
+    if (!firstAccount || !secondAccount || !depositAmount || !depositButton) {
+      throw new Error('The opened accounts and deposit controls should be present.')
+    }
+    await user.type(depositAmount, '50.00')
+    await user.click(depositButton)
+    await waitFor(() => expect((firstAccount.availableBalance as { amount: string }).amount).toBe('50.0000'))
+
+    await user.selectOptions(screen.getByLabelText('From account'), String(firstAccount.accountId))
+    await user.type(screen.getByLabelText('Destination IBAN'), String(secondAccount.iban))
+    await user.type(screen.getByLabelText(/Amount/), '20.00')
+    await user.click(screen.getByRole('button', { name: 'Send transfer' }))
+
+    expect(await screen.findByText(/Transfer .* is COMPLETED/)).toBeInTheDocument()
+    expect(await screen.findByRole('row', { name: /COMPLETED/ })).toBeInTheDocument()
+    expect(state.transfers).toHaveLength(1)
   })
 
   it('signs out by navigating to the identity provider logout', async () => {
@@ -191,6 +262,147 @@ describe('edge cases', () => {
     const { problemMessage } = await import('./api/client')
     expect(problemMessage(new Error('boom'))).toBe('Something went wrong. Please try again.')
     expect(problemMessage(null)).toBe('Something went wrong. Please try again.')
+  })
+})
+
+describe('transfers', () => {
+  beforeEach(() => {
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn(), search: '', origin: window.location.origin })
+  })
+
+  const problem = (status: number, detail: string) =>
+    new Response(JSON.stringify({ title: 'Error', status, detail }), {
+      status,
+      headers: { 'Content-Type': 'application/problem+json' },
+    })
+
+  function withFundedAccount(state: ReturnType<typeof fakeGateway>['state']) {
+    state.accounts.push({
+      accountId: '22222222-2222-4222-8222-000000000001',
+      iban: 'TR970099900000001000000001',
+      currency: 'TRY',
+      status: 'ACTIVE',
+      availableBalance: { amount: '100.0000', currency: 'TRY' },
+      bookedBalance: { amount: '100.0000', currency: 'TRY' },
+      openedAt: '2026-12-12T10:00:00Z',
+    })
+  }
+
+  it('normalises the IBAN, trims the reference and sends one idempotency key', async () => {
+    const user = userEvent.setup()
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withFundedAccount(state)
+    render(<App fetchImpl={fetchImpl} />)
+
+    await user.type(await screen.findByLabelText('Destination IBAN'), 'tr97 0099 9000 0000 1000 0000 02')
+    await user.type(screen.getByLabelText(/Amount/), '12.50')
+    await user.type(screen.getByLabelText('Reference (optional)'), '  Rent  ')
+    await user.click(screen.getByRole('button', { name: 'Send transfer' }))
+
+    expect(await screen.findByText(/Transfer .* is COMPLETED/)).toBeInTheDocument()
+    const sent = state.transfers.at(0)
+    expect(sent?.destinationIban).toBe('TR970099900000001000000002')
+    expect(sent?.reference).toBe('Rent')
+    const post = state.requests.find((r) => r.method === 'POST' && r.url.endsWith('/v1/transfers'))
+    expect(post?.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it('shows refusals of a transfer and of demo funds', async () => {
+    const user = userEvent.setup()
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withFundedAccount(state)
+    const refusing = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request
+      const path = new URL(req.url).pathname
+      if (req.method === 'POST' && path === '/v1/transfers') return problem(409, 'The transfer could not be completed.')
+      if (req.method === 'POST' && path.endsWith('/deposits')) return problem(404, 'Demo funding is off.')
+      return fetchImpl(input)
+    }) as unknown as typeof fetch
+    render(<App fetchImpl={refusing} />)
+
+    await user.type(await screen.findByLabelText('Destination IBAN'), 'TR970099900000001000000002')
+    await user.type(screen.getByLabelText(/Amount/), '5')
+    await user.click(screen.getByRole('button', { name: 'Send transfer' }))
+    expect(await screen.findByText('The transfer could not be completed.')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText(/Add demo funds to/), '10')
+    await user.click(screen.getByRole('button', { name: 'Add demo funds' }))
+    expect(await screen.findByText('Demo funding is off.')).toBeInTheDocument()
+  })
+
+  it('explains when there is no account to send from, and when history cannot load', async () => {
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withFundedAccount(state)
+    const account = state.accounts.at(0)
+    if (account) account.status = 'FROZEN'
+    const failing = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request
+      if (new URL(req.url).pathname === '/v1/transfers') return problem(503, 'Transfers are unavailable.')
+      return fetchImpl(input)
+    }) as unknown as typeof fetch
+    render(<App fetchImpl={failing} />)
+
+    expect(await screen.findByText('Open an active account before sending a transfer.')).toBeInTheDocument()
+    expect(await screen.findByText('Transfers are unavailable.', {}, { timeout: 4000 })).toBeInTheDocument()
+  })
+
+  it('keeps polling while a transfer is in flight', async () => {
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withFundedAccount(state)
+    const transfer = {
+      transferId: '33333333-3333-4333-8333-333333333333',
+      sourceAccountId: '22222222-2222-4222-8222-000000000001',
+      destinationIban: 'TR970099900000001000000002',
+      amount: { amount: '5.0000', currency: 'TRY' },
+      state: 'RESERVING',
+      createdAt: '2026-12-13T08:00:00Z',
+      updatedAt: '2026-12-13T08:00:00Z',
+    }
+    state.transfers.push(transfer)
+    render(<App fetchImpl={fetchImpl} />)
+
+    expect(await screen.findByRole('row', { name: /RESERVING/ })).toBeInTheDocument()
+    transfer.state = 'COMPLETED'
+    expect(await screen.findByRole('row', { name: /COMPLETED/ }, { timeout: 5000 })).toBeInTheDocument()
+  })
+})
+
+describe('notifications', () => {
+  beforeEach(() => {
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn(), search: '', origin: window.location.origin })
+  })
+
+  it('lists notifications and says when there are none', async () => {
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    render(<App fetchImpl={fetchImpl} />)
+    expect(await screen.findByText('Nothing new. Messages about your transfers appear here.')).toBeInTheDocument()
+
+    state.notifications.push({
+      notificationId: '44444444-4444-4444-8444-444444444444',
+      kind: 'TransferCompleted',
+      title: 'Transfer sent',
+      body: 'You sent 20.00 TRY to •••• 0002.',
+      transferId: '33333333-3333-4333-8333-333333333333',
+      createdAt: '2026-12-15T10:00:00Z',
+    })
+    const list = await screen.findByRole('list', { name: 'Latest notifications' }, { timeout: 7000 })
+    expect(list).toHaveTextContent('Transfer sent')
+    expect(list).toHaveTextContent('You sent 20.00 TRY to •••• 0002.')
+  }, 10000)
+
+  it('shows when notifications cannot load', async () => {
+    const { fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    const failing = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request
+      if (new URL(req.url).pathname === '/v1/notifications')
+        return new Response(JSON.stringify({ title: 'Error', status: 503, detail: 'Notifications are unavailable.' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/problem+json' },
+        })
+      return fetchImpl(input)
+    }) as unknown as typeof fetch
+    render(<App fetchImpl={failing} />)
+    expect(await screen.findByText('Notifications are unavailable.', {}, { timeout: 5000 })).toBeInTheDocument()
   })
 })
 

@@ -1,7 +1,8 @@
 use std::net::SocketAddr;
 
-use fraud_service::{AppState, Info, router};
+use fraud_service::{AppState, FraudGrpcService, Info, fraud, router};
 use tokio::net::TcpListener;
+use tonic::transport::Server;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -16,6 +17,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr: SocketAddr = std::env::var("LISTEN_ADDR")
         .unwrap_or_else(|_| "0.0.0.0:8084".to_owned())
         .parse()?;
+    let grpc_addr: SocketAddr = std::env::var("GRPC_LISTEN_ADDR")
+        .unwrap_or_else(|_| "0.0.0.0:9090".to_owned())
+        .parse()?;
 
     let state = AppState::new(Info {
         service: std::env::var("SERVICE_NAME").unwrap_or_else(|_| "fraud-service".to_owned()),
@@ -24,18 +28,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let listener = TcpListener::bind(addr).await?;
-    tracing::info!(%addr, "listening");
+    tracing::info!(%addr, %grpc_addr, "listening");
     state.set_ready(true);
 
-    let shutdown_state = state.clone();
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            // Report not-ready first so the orchestrator drains traffic before we stop.
-            shutdown_state.set_ready(false);
-            tracing::info!("shutting down");
-        })
-        .await?;
+    let grpc = FraudGrpcService::from(&state);
+    let http_server =
+        axum::serve(listener, router(state.clone())).with_graceful_shutdown(shutdown_signal());
+    let grpc_server = Server::builder()
+        .add_service(fraud::fraud_service_server::FraudServiceServer::new(grpc))
+        .serve_with_shutdown(grpc_addr, shutdown_signal());
+    let ((), ()) = tokio::try_join!(
+        async { http_server.await.map_err(std::io::Error::other) },
+        async { grpc_server.await.map_err(std::io::Error::other) }
+    )?;
+    state.set_ready(false);
     Ok(())
 }
 

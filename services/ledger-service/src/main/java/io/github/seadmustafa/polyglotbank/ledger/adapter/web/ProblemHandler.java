@@ -1,6 +1,8 @@
 package io.github.seadmustafa.polyglotbank.ledger.adapter.web;
 
 import io.github.seadmustafa.polyglotbank.ledger.application.AccountService;
+import io.github.seadmustafa.polyglotbank.ledger.application.FundingService;
+import io.github.seadmustafa.polyglotbank.ledger.application.ReservationService;
 import io.github.seadmustafa.polyglotbank.ledger.domain.CustomerDirectory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,9 +41,77 @@ class ProblemHandler {
     return problem(HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", "Try again shortly.");
   }
 
+  @ExceptionHandler(FundingService.AccountNotFoundException.class)
+  ProblemDetail fundingAccountNotFound() {
+    return problem(HttpStatus.NOT_FOUND, "Not Found", "No such account.");
+  }
+
+  @ExceptionHandler(FundingService.AccountUnavailableException.class)
+  ProblemDetail accountUnavailable() {
+    return problem(HttpStatus.CONFLICT, "Conflict", "The account is not active.");
+  }
+
+  @ExceptionHandler(FundingService.CurrencyMismatchException.class)
+  ProblemDetail depositCurrencyMismatch() {
+    return problem(HttpStatus.UNPROCESSABLE_CONTENT, "Unprocessable Content", "Deposit currency must match the account.");
+  }
+
+  @ExceptionHandler(IllegalArgumentException.class)
+  ProblemDetail invalidAmount() {
+    return problem(HttpStatus.BAD_REQUEST, "Bad Request", "The amount is invalid.");
+  }
+
+  @ExceptionHandler(ReservationService.AccountNotFoundException.class)
+  ProblemDetail reservationAccountNotFound() {
+    return problem(HttpStatus.NOT_FOUND, "Not Found", "No such account.");
+  }
+
+  @ExceptionHandler(ReservationService.DestinationNotFoundException.class)
+  ProblemDetail destinationNotFound() {
+    return codedProblem(
+        HttpStatus.NOT_FOUND, "Not Found", "The destination account was not found.", "DESTINATION_UNAVAILABLE");
+  }
+
+  @ExceptionHandler(ReservationService.ReservationNotFoundException.class)
+  ProblemDetail reservationNotFound() {
+    return problem(HttpStatus.NOT_FOUND, "Not Found", "No such reservation.");
+  }
+
+  @ExceptionHandler(ReservationService.AccountUnavailableException.class)
+  ProblemDetail reservationAccountUnavailable() {
+    return codedProblem(HttpStatus.CONFLICT, "Conflict", "The account is not active.", "ACCOUNT_FROZEN");
+  }
+
+  @ExceptionHandler(ReservationService.CurrencyMismatchException.class)
+  ProblemDetail reservationCurrencyMismatch() {
+    return codedProblem(
+        HttpStatus.CONFLICT, "Conflict", "The accounts do not use the same currency.", "DESTINATION_UNAVAILABLE");
+  }
+
+  @ExceptionHandler(ReservationService.InsufficientFundsException.class)
+  ProblemDetail insufficientFunds() {
+    return codedProblem(HttpStatus.CONFLICT, "Conflict", "Available funds are insufficient.", "INSUFFICIENT_FUNDS");
+  }
+
+  @ExceptionHandler(ReservationService.TransferLimitException.class)
+  ProblemDetail transferLimit() {
+    return codedProblem(HttpStatus.CONFLICT, "Conflict", "The daily transfer limit was exceeded.", "LIMIT_EXCEEDED");
+  }
+
+  @ExceptionHandler(ReservationService.TransferConflictException.class)
+  ProblemDetail reservationConflict() {
+    return codedProblem(HttpStatus.CONFLICT, "Conflict", "The transfer command conflicts with an earlier command.", "TRANSFER_CONFLICT");
+  }
+
   private static ProblemDetail problem(HttpStatus status, String title, String detail) {
     ProblemDetail p = ProblemDetail.forStatusAndDetail(status, detail);
     p.setTitle(title);
     return p;
+  }
+
+  private static ProblemDetail codedProblem(HttpStatus status, String title, String detail, String code) {
+    ProblemDetail problem = problem(status, title, detail);
+    problem.setProperty("code", code);
+    return problem;
   }
 }

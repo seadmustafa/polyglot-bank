@@ -34,6 +34,8 @@ tags:
     description: History, served by the read side (CQRS)
   - name: Fraud review
     description: Back-office review of held transfers
+  - name: Notifications
+    description: Messages about the customer's identity check and transfers
 
 paths:
   /auth/login:
@@ -334,6 +336,59 @@ paths:
           $ref: "#/components/responses/InternalError"
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/accounts/{accountId}/deposits:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
+    post:
+      tags: [Accounts]
+      operationId: depositToAccount
+      summary: Add funds to an account
+      description: |
+        Adds demo funds from the external cash clearing account. The deposit and its balanced
+        journal postings are atomic. Reusing an Idempotency-Key replays the original result.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [amount, currency]
+              properties:
+                amount: { type: string, maxLength: 20, pattern: "^[0-9]{1,15}(\\.[0-9]{1,4})?$" }
+                currency: { $ref: "#/components/schemas/Currency" }
+      responses:
+        "201":
+          description: The updated account.
+          headers:
+            Idempotent-Replayed:
+              description: Whether this request replayed an earlier deposit.
+              schema: { type: string, enum: ["true", "false"] }
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Location:
+              description: The account URL.
+              schema: { type: string, format: uri-reference, maxLength: 200 }
+            RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyConflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/accounts/{accountId}/freeze:
     parameters:
       - $ref: "#/components/parameters/AccountId"
@@ -406,13 +461,50 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   /v1/transfers:
+    get:
+      tags: [Transfers]
+      operationId: listTransfers
+      summary: List the signed-in customer's transfers
+      description: Returns the customer's most recent transfers, newest first.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, format: int32, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: The customer's transfers.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items: { $ref: "#/components/schemas/Transfer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        default: { $ref: "#/components/responses/Error" }
     post:
       tags: [Transfers]
       operationId: createTransfer
       summary: Send money to another Polyglot Bank account
       description: |
-        Returns as soon as the transfer is recorded; the saga then screens, reserves and settles it.
-        Follow progress with `GET /v1/transfers/{transferId}` or the notification stream.
+        Records the transfer and runs its current saga attempt. The response includes the latest state;
+        use `GET /v1/transfers/{transferId}` to check a transfer that remains in progress or held for review.
         Replaying the same `Idempotency-Key` with the same body returns the original response; the
         same key with a different body returns 422.
       parameters:
@@ -425,7 +517,7 @@ paths:
             schema: { $ref: "#/components/schemas/TransferRequest" }
       responses:
         "202":
-          description: Transfer accepted for processing.
+          description: Transfer recorded; the response reports its latest saga state.
           headers:
             X-Request-Id: { $ref: "#/components/headers/RequestId" }
             Location:
@@ -447,6 +539,11 @@ paths:
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          description: A dependent service is temporarily unavailable; retry with the same Idempotency-Key.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/transfers/{transferId}:
@@ -536,6 +633,52 @@ paths:
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "500":
           $ref: "#/components/responses/InternalError"
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/notifications:
+    get:
+      tags: [Notifications]
+      operationId: listNotifications
+      summary: List the signed-in customer's notifications
+      description: |
+        Returns the latest notifications, newest first. The same messages are also sent by e-mail.
+        Notifications are produced from Kafka events, so a new one can take a few seconds to appear.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, format: int32, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: The customer's notifications.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items: { $ref: "#/components/schemas/Notification" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503":
+          description: Notifications are temporarily unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/fraud/reviews:
@@ -940,6 +1083,22 @@ components:
           REJECTED,
           FAILED,
         ]
+
+    Notification:
+      type: object
+      additionalProperties: false
+      required: [notificationId, kind, title, body, createdAt]
+      properties:
+        notificationId: { $ref: "#/components/schemas/Uuid" }
+        kind:
+          type: string
+          maxLength: 40
+          pattern: "^[A-Za-z]+$"
+          description: Event that caused it, for example TransferCompleted or KycApproved.
+        title: { type: string, maxLength: 200, pattern: "^[^<>]*$" }
+        body: { type: string, maxLength: 1000, pattern: "^[^<>]*$" }
+        transferId: { $ref: "#/components/schemas/Uuid" }
+        createdAt: { type: string, format: date-time, maxLength: 35 }
 
     Transfer:
       type: object

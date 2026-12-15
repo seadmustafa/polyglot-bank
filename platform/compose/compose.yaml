@@ -125,6 +125,18 @@ services:
       timeout: 5s
       retries: 20
 
+  schema-registry-init:
+    image: python:3.13-slim
+    depends_on:
+      schema-registry: { condition: service_healthy }
+    environment:
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+    volumes:
+      - ../../contracts/avro:/schemas:ro
+      - ../kafka/register-avro-schemas.py:/scripts/register-avro-schemas.py:ro
+    entrypoint: ["python", "/scripts/register-avro-schemas.py"]
+    restart: "no"
+
   kafka-connect:
     <<: *restart
     image: quay.io/debezium/connect:3.7.1.Final
@@ -147,6 +159,18 @@ services:
       timeout: 5s
       retries: 30
 
+  kafka-connect-init:
+    image: curlimages/curl:8.14.1
+    depends_on:
+      kafka-connect: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/scripts/register-outbox-connectors.sh"]
+    environment:
+      CONNECT_URL: http://kafka-connect:8083
+      DEBEZIUM_DB_PASSWORD: ${DEBEZIUM_DB_PASSWORD:?run make env}
+    volumes:
+      - ../kafka/register-outbox-connectors.sh:/scripts/register-outbox-connectors.sh:ro
+    restart: "no"
+
   # ---------- identity and secrets ----------
   keycloak:
     <<: *restart
@@ -168,6 +192,8 @@ services:
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "true"
       PB_GATEWAY_CLIENT_SECRET: ${PB_GATEWAY_CLIENT_SECRET:?run make env}
+      PB_PAYMENT_CLIENT_SECRET: ${PB_PAYMENT_CLIENT_SECRET:?run make env}
+      PB_NOTIFICATION_CLIENT_SECRET: ${PB_NOTIFICATION_CLIENT_SECRET:?run make env}
     volumes:
       - ../keycloak/realm-polyglot-bank.json:/opt/keycloak/data/import/realm-polyglot-bank.json:ro
     ports: ["127.0.0.1:8180:8080"]
@@ -241,6 +267,8 @@ services:
       TRUST_PROXY_HEADERS: "true"
       UPSTREAM_CUSTOMER: http://customer-service:8081
       UPSTREAM_LEDGER: http://ledger-service:8083
+      UPSTREAM_PAYMENT: http://payment-service:8082
+      UPSTREAM_NOTIFICATION: http://notification-service:8086
     ports: ["127.0.0.1:8080:8080"]
 
   customer-service:
@@ -261,9 +289,24 @@ services:
   payment-service:
     <<: *app
     build: { context: ../.., dockerfile: services/payment-service/Dockerfile }
+    depends_on:
+      postgres: { condition: service_healthy }
+      fraud-service: { condition: service_started }
     environment:
       <<: *app-env
       PORT: "8082"
+      DB_URL: jdbc:postgresql://postgres:5432/payment_db
+      DB_USERNAME: payment_svc
+      DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      OIDC_ISSUER: http://localhost:8180/realms/polyglot-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/certs
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      LEDGER_SERVICE_URL: http://ledger-service:8083
+      FRAUD_SERVICE_HOST: fraud-service
+      FRAUD_SERVICE_PORT: "9090"
+      SERVICE_CLIENT_ID: pb-payment
+      PB_PAYMENT_CLIENT_SECRET: ${PB_PAYMENT_CLIENT_SECRET:?run make env}
+      OIDC_INTERNAL_BASE: http://keycloak:8080/realms/polyglot-bank
     ports: ["127.0.0.1:8082:8082"]
 
   ledger-service:
@@ -280,15 +323,17 @@ services:
       OIDC_ISSUER: http://localhost:8180/realms/polyglot-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/certs
       CUSTOMER_SERVICE_URL: http://customer-service:8081
+      DEMO_FUNDING_ENABLED: "true"   # local demo only: lets customers add test money
     ports: ["127.0.0.1:8083:8083"]
 
   fraud-service:
     <<: *app
-    build: { context: ../../services/fraud-service }
+    build: { context: ../.., dockerfile: services/fraud-service/Dockerfile }
     environment:
       <<: *app-env
       LISTEN_ADDR: "0.0.0.0:8084"
-    ports: ["127.0.0.1:8084:8084"]
+      GRPC_LISTEN_ADDR: "0.0.0.0:9090"
+    ports: ["127.0.0.1:8084:8084", "127.0.0.1:9090:9090"]
 
   insights-service:
     <<: *app
@@ -301,9 +346,21 @@ services:
   notification-service:
     <<: *app
     build: { context: ../.., dockerfile: services/notification-service/Dockerfile }
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      mailpit: { condition: service_started }
     environment:
       <<: *app-env
       LISTEN_ADDR: ":8086"
+      DATABASE_URL: postgres://notification_svc@postgres:5432/notification_db?sslmode=disable
+      PGPASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      KAFKA_BOOTSTRAP: kafka:9092
+      SMTP_ADDR: mailpit:1025
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      OIDC_INTERNAL_BASE: http://keycloak:8080/realms/polyglot-bank
+      SERVICE_CLIENT_ID: pb-notification
+      PB_NOTIFICATION_CLIENT_SECRET: ${PB_NOTIFICATION_CLIENT_SECRET:?run make env}
     ports: ["127.0.0.1:8086:8086"]
 
   web-app:

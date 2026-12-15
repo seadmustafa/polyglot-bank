@@ -26,6 +26,8 @@ class CustomerServiceTest {
 
         override fun findBySubject(subject: String) = rows[subject]
 
+        override fun findById(id: java.util.UUID) = rows.values.firstOrNull { it.id == id }
+
         override fun insertIfAbsent(customer: Customer): Boolean = rows.putIfAbsent(customer.subject, customer) == null
 
         override fun update(customer: Customer): Boolean {

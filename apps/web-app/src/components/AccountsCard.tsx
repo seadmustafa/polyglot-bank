@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { problemMessage, type Account, type Currency } from '../api/client'
-import { useOpenAccount } from '../api/hooks'
+import { useDeposit, useOpenAccount } from '../api/hooks'
 import { formatIban, formatMoney } from '../format'
 
 export function AccountsCard({ accounts, canOpen }: { accounts: Account[]; canOpen: boolean }) {
@@ -37,6 +37,10 @@ export function AccountsCard({ accounts, canOpen }: { accounts: Account[]; canOp
         </table>
       )}
 
+      {accounts.map((account) => (
+        <DepositForm account={account} key={account.accountId} />
+      ))}
+
       {canOpen ? (
         <form
           onSubmit={(e) => {
@@ -62,5 +66,39 @@ export function AccountsCard({ accounts, canOpen }: { accounts: Account[]; canOp
         <p className="muted">Verify your identity to open an account.</p>
       )}
     </section>
+  )
+}
+
+function DepositForm({ account }: { account: Account }) {
+  const deposit = useDeposit(account)
+  const [amount, setAmount] = useState('')
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        deposit.mutate(amount)
+      }}
+    >
+      <label htmlFor={`deposit-${account.accountId}`}>
+        Add demo funds to {formatIban(account.iban)} ({account.currency})
+      </label>
+      <input
+        id={`deposit-${account.accountId}`}
+        inputMode="decimal"
+        pattern="[0-9]{1,15}([.][0-9]{1,4})?"
+        required
+        value={amount}
+        onChange={(event) => setAmount(event.target.value)}
+      />
+      <button type="submit" disabled={deposit.isPending || account.status !== 'ACTIVE'}>
+        {deposit.isPending ? 'Adding funds…' : 'Add demo funds'}
+      </button>
+      {deposit.isError && (
+        <p role="alert" className="error">
+          {problemMessage(deposit.error)}
+        </p>
+      )}
+    </form>
   )
 }

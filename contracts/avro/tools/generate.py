@@ -97,6 +97,9 @@ schema("ledger/events", "AccountOpened", "A current account was opened.", [
     uuid("accountId"), uuid("customerId"), IBAN,
     {"name": "currency", "type": {"type": "enum", "name": "AccountCurrency", "symbols": ["TRY", "EUR"]}},
 ])
+schema("ledger/events", "FundsDeposited", "Funds were added from external cash.", [
+    uuid("accountId"), {"name": "amount", "type": "MONEY"},
+])
 schema("ledger/events", "FundsReserved", "A hold was placed.", [
     uuid("transferId"), uuid("sourceAccountId"), {"name": "amount", "type": "MONEY"},
 ])

@@ -12,7 +12,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.seadmustafa.polyglotbank.ledger.domain.CustomerDirectory;
+import io.github.seadmustafa.polyglotbank.ledger.application.ReservationService;
+import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -34,7 +41,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Real HTTP layer, security filters, Flyway schema and SQL against PostgreSQL. */
-@SpringBootTest
+@SpringBootTest(properties = "polyglot-bank.demo-funding.enabled=true")
 @AutoConfigureMockMvc
 @Testcontainers
 class AccountApiIntegrationTest {
@@ -59,9 +66,17 @@ class AccountApiIntegrationTest {
   @Autowired MockMvc mvc;
   @Autowired JdbcClient jdbc;
   @Autowired JsonMapper json;
+  @Autowired ReservationService reservations;
 
   static JwtRequestPostProcessor customer(String subject) {
     return jwt().jwt(j -> j.subject(subject)).authorities(new SimpleGrantedAuthority("ROLE_customer"));
+  }
+
+  /** payment-service's client-credentials identity. */
+  static JwtRequestPostProcessor paymentService() {
+    return jwt()
+        .jwt(j -> j.subject("service-account-pb-payment"))
+        .authorities(new SimpleGrantedAuthority("ROLE_ledger-commands"));
   }
 
   MvcResult openAccount(String subject, String key, String currency) throws Exception {
@@ -126,6 +141,256 @@ class AccountApiIntegrationTest {
   }
 
   @Test
+  void depositsAreBalancedIdempotentAndOwnerScoped() throws Exception {
+    MvcResult created = openAccount("depositor", "depositor-key-000001", "TRY");
+    String id = json.readTree(created.getResponse().getContentAsString()).get("accountId").asString();
+    String key = "deposit-key-000001";
+
+    mvc.perform(
+            post("/v1/accounts/" + id + "/deposits")
+                .with(customer("depositor"))
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amount\":\"125.5000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.availableBalance.amount").value("125.5000"))
+        .andExpect(jsonPath("$.bookedBalance.amount").value("125.5000"))
+        .andExpect(header().string("Idempotent-Replayed", "false"));
+
+    mvc.perform(
+            post("/v1/accounts/" + id + "/deposits")
+                .with(customer("depositor"))
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amount\":\"125.5000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.availableBalance.amount").value("125.5000"))
+        .andExpect(header().string("Idempotent-Replayed", "true"));
+
+    mvc.perform(
+            post("/v1/accounts/" + id + "/deposits")
+                .with(customer("depositor"))
+                .header("Idempotency-Key", "deposit-key-000002")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amount\":\"200.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.availableBalance.amount").value("325.5000"));
+
+    mvc.perform(
+            post("/v1/accounts/" + id + "/deposits")
+                .with(customer("depositor"))
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amount\":\"125.5000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.availableBalance.amount").value("125.5000"))
+        .andExpect(header().string("Idempotent-Replayed", "true"));
+
+    mvc.perform(
+            post("/v1/accounts/" + id + "/deposits")
+                .with(customer("depositor"))
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amount\":\"200.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isUnprocessableContent());
+
+    mvc.perform(
+            post("/v1/accounts/" + id + "/deposits")
+                .with(customer("mallory"))
+                .header("Idempotency-Key", "mallory-key-00001")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amount\":\"200.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isNotFound());
+
+    Integer postings =
+        jdbc.sql(
+                """
+                SELECT count(*) FROM journal_postings p
+                JOIN journal_transactions j ON j.id = p.journal_id
+                WHERE j.kind = 'DEPOSIT' AND j.reference LIKE 'deposit:depositor:%'
+                """)
+            .query(Integer.class)
+            .single();
+    assertThat(postings).isEqualTo(4);
+    Integer unbalancedJournals =
+        jdbc.sql(
+                """
+                SELECT count(*) FROM (
+                  SELECT journal_id
+                  FROM journal_postings
+                  GROUP BY journal_id
+                  HAVING SUM(CASE WHEN direction = 'DEBIT' THEN amount ELSE 0 END)
+                       <> SUM(CASE WHEN direction = 'CREDIT' THEN amount ELSE 0 END)
+                ) unbalanced
+                """)
+            .query(Integer.class)
+            .single();
+    assertThat(unbalancedJournals).isZero();
+  }
+
+  @Test
+  void reservationsCommitOrReleaseWithoutChangingMoneyTwice() throws Exception {
+    MvcResult sourceCreated = openAccount("transfer-user", "transfer-source-key-001", "TRY");
+    MvcResult destinationCreated = openAccount("transfer-user", "transfer-dest-key-0001", "TRY");
+    var source = json.readTree(sourceCreated.getResponse().getContentAsString());
+    var destination = json.readTree(destinationCreated.getResponse().getContentAsString());
+    String sourceId = source.get("accountId").asString();
+    String destinationIban = destination.get("iban").asString();
+    mvc.perform(
+            post("/v1/accounts/" + sourceId + "/deposits")
+                .with(customer("transfer-user"))
+                .header("Idempotency-Key", "transfer-deposit-key-01")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amount\":\"50.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isCreated());
+
+    UUID transferId = UUID.randomUUID();
+    mvc.perform(
+            post("/v1/ledger/reservations")
+                .with(paymentService())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"ownerSubject\":\"transfer-user\",\"transferId\":\""
+                        + transferId
+                        + "\",\"sourceAccountId\":\""
+                        + sourceId
+                        + "\",\"amount\":\"30.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("ACTIVE"));
+    mvc.perform(get("/v1/accounts/" + sourceId).with(customer("transfer-user")))
+        .andExpect(jsonPath("$.availableBalance.amount").value("20.0000"))
+        .andExpect(jsonPath("$.bookedBalance.amount").value("50.0000"));
+
+    mvc.perform(
+            post("/v1/ledger/reservations/" + transferId + "/commit")
+                .with(paymentService())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"ownerSubject\":\"transfer-user\",\"sourceAccountId\":\""
+                        + sourceId
+                        + "\",\"destinationIban\":\""
+                        + destinationIban
+                        + "\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("COMMITTED"));
+    mvc.perform(get("/v1/accounts/" + sourceId).with(customer("transfer-user")))
+        .andExpect(jsonPath("$.availableBalance.amount").value("20.0000"))
+        .andExpect(jsonPath("$.bookedBalance.amount").value("20.0000"));
+    mvc.perform(get("/v1/accounts/" + destination.get("accountId").asString()).with(customer("transfer-user")))
+        .andExpect(jsonPath("$.availableBalance.amount").value("30.0000"));
+
+    UUID releaseId = UUID.randomUUID();
+    mvc.perform(
+            post("/v1/ledger/reservations")
+                .with(paymentService())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"ownerSubject\":\"transfer-user\",\"transferId\":\""
+                        + releaseId
+                        + "\",\"sourceAccountId\":\""
+                        + sourceId
+                        + "\",\"amount\":\"10.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isOk());
+    mvc.perform(
+            post("/v1/ledger/reservations/" + releaseId + "/release")
+                .with(paymentService())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ownerSubject\":\"transfer-user\",\"sourceAccountId\":\"" + sourceId + "\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("RELEASED"));
+    mvc.perform(get("/v1/accounts/" + sourceId).with(customer("transfer-user")))
+        .andExpect(jsonPath("$.availableBalance.amount").value("20.0000"));
+
+    // The service identity still has to name the account's real owner.
+    mvc.perform(
+            post("/v1/ledger/reservations")
+                .with(paymentService())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"ownerSubject\":\"mallory\",\"transferId\":\""
+                        + UUID.randomUUID()
+                        + "\",\"sourceAccountId\":\""
+                        + sourceId
+                        + "\",\"amount\":\"1.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isNotFound());
+
+    Integer unbalancedJournals =
+        jdbc.sql(
+                """
+                SELECT count(*) FROM (
+                  SELECT journal_id
+                  FROM journal_postings
+                  GROUP BY journal_id
+                  HAVING SUM(CASE WHEN direction = 'DEBIT' THEN amount ELSE 0 END)
+                       <> SUM(CASE WHEN direction = 'CREDIT' THEN amount ELSE 0 END)
+                ) unbalanced
+                """)
+            .query(Integer.class)
+            .single();
+    assertThat(unbalancedJournals).isZero();
+  }
+
+  @Test
+  void concurrentReservationsNeverOverdrawAnAccountOrDeadlock() throws Exception {
+    MvcResult created = openAccount("concurrent-user", "concurrent-open-key-01", "TRY");
+    String accountId = json.readTree(created.getResponse().getContentAsString()).get("accountId").asString();
+    mvc.perform(
+            post("/v1/accounts/" + accountId + "/deposits")
+                .with(customer("concurrent-user"))
+                .header("Idempotency-Key", "concurrent-deposit-key-01")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"amount\":\"100.0000\",\"currency\":\"TRY\"}"))
+        .andExpect(status().isCreated());
+
+    int contenderCount = 12;
+    var ready = new CountDownLatch(contenderCount);
+    var start = new CountDownLatch(1);
+    var pool = Executors.newFixedThreadPool(12);
+    List<java.util.concurrent.Future<Boolean>> attempts = new ArrayList<>();
+    for (int i = 0; i < contenderCount; i++) {
+      UUID transferId = UUID.randomUUID();
+      attempts.add(
+          pool.submit(
+              () -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                  throw new IllegalStateException("reservation test did not start");
+                }
+                try {
+                  reservations.reserve(
+                      "concurrent-user",
+                      transferId,
+                      UUID.fromString(accountId),
+                      Money.of("10.0000", "TRY"));
+                  return true;
+                } catch (ReservationService.InsufficientFundsException expected) {
+                  return false;
+                }
+              }));
+    }
+
+    try {
+      assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+      start.countDown();
+      long accepted = 0;
+      for (var attempt : attempts) {
+        if (attempt.get(10, TimeUnit.SECONDS)) {
+          accepted++;
+        }
+      }
+      assertThat(accepted).isEqualTo(10);
+    } finally {
+      pool.shutdownNow();
+      assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    mvc.perform(get("/v1/accounts/" + accountId).with(customer("concurrent-user")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.availableBalance.amount").value("0.0000"))
+        .andExpect(jsonPath("$.bookedBalance.amount").value("100.0000"));
+  }
+
+  @Test
   void unverifiedCustomerCannotOpenAnAccount() throws Exception {
     MvcResult result = openAccount("pending-dave", "dave-key-00000001", "TRY");
     assertThat(result.getResponse().getStatus()).isEqualTo(403);
@@ -147,6 +412,19 @@ class AccountApiIntegrationTest {
     mvc.perform(get("/v1/accounts")).andExpect(status().isUnauthorized());
     mvc.perform(get("/v1/accounts").with(jwt().jwt(j -> j.subject("x")))).andExpect(status().isForbidden());
     mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
+    String hold =
+        "{\"ownerSubject\":\"frank\",\"transferId\":\""
+            + UUID.randomUUID()
+            + "\",\"sourceAccountId\":\""
+            + UUID.randomUUID()
+            + "\",\"amount\":\"1.00\",\"currency\":\"TRY\"}";
+    mvc.perform(
+            post("/v1/ledger/reservations")
+                .with(customer("frank"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(hold))
+        .andExpect(status().isForbidden());
+    mvc.perform(get("/v1/accounts").with(paymentService())).andExpect(status().isForbidden());
     mvc.perform(get("/v1/accounts").with(customer("frank")))
         .andExpect(header().string("X-Content-Type-Options", startsWith("nosniff")));
   }

@@ -1,6 +1,7 @@
 # Contributing
 
-Thanks for helping. A few rules keep the codebase consistent across five languages.
+Thanks for helping. A few rules keep the codebase consistent across six languages. See also the
+[testing guide](docs/testing.md) and the [operations guide](docs/operations.md).
 
 ## Workflow
 
@@ -15,6 +16,7 @@ Thanks for helping. A few rules keep the codebase consistent across five languag
 pip install pre-commit && pre-commit install   # formatting, secrets and lint on every commit
 make test                                      # every service's tests
 make lint-contracts                            # OpenAPI, Protobuf, Avro
+make up-all && make e2e && make chaos          # full stack, journeys and chaos checks
 ```
 
 ## Conventions
@@ -25,6 +27,11 @@ make lint-contracts                            # OpenAPI, Protobuf, Avro
 - **Hexagonal services.** Domain code has no framework imports; architecture tests enforce it.
 - **Money is never a float.** Amounts are decimal strings on the wire and exact decimals in code.
 - **No secrets in code**, tests or fixtures. Use `.env` locally and Vault in deployments.
+- **Events carry no personal data.** Ids and codes only; a consumer that needs contact details
+  asks the owning service under its own identity.
+- **Consumers are idempotent.** Apply each event once through an inbox, never block a partition on
+  a failure (retry and dead-letter topics), and keep handlers safe to replay.
+- **Diagrams are code.** Edit `docs/diagrams/src/diagrams.py` and run it; CI fails on stale SVGs.
 - **Decisions** that change the architecture get an ADR in `docs/adr/`.
 
 ## SonarQube Cloud in a fork
