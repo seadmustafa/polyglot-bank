@@ -12,9 +12,9 @@ reasons are in the [ADRs](adr); diagrams are in the [README](../README.md#archit
 | customer-service | Kotlin | 8081 | Customers and KYC (`customer_db`) | Done |
 | payment-service | Java | 8082 | Transfers, saga state, fraud reviews, idempotency keys (`payment_db`) | Done |
 | ledger-service | Java | 8083 | Accounts, journal, postings, holds (`ledger_db`) | Done |
-| fraud-service | Rust | 8084 (HTTP), 9090 (gRPC) | Rule-based scoring; stateless | Done (rules) |
+| fraud-service | Rust | 8084 (HTTP), 9090 (gRPC) | Scoring by rules and an ONNX model; recent behaviour per customer in memory | Done |
 | notification-service | Go | 8086 | Inbox, transfer summaries, notifications (`notification_db`) | Done |
-| insights-service | Python | 8085 | Read models (`insights_db`) | Skeleton, Phase 4 |
+| insights-service | Python | 8085 | Read side: accounts, entries and holds projected from `ledger.events` (`insights_db`) | Done |
 
 Each service exposes liveness and readiness (`/health/live`, `/health/ready`; JVM services
 `/actuator/health/liveness` and `/actuator/health/readiness`) and returns errors as RFC 9457
@@ -26,10 +26,11 @@ problem documents. Each service owns its database and a least-privilege role
 | From → to | How | Identity | Contract |
 | --- | --- | --- | --- |
 | Browser → gateway | HTTPS, `__Host-` session cookie, CSRF header | Session | [`public-api.v1.yaml`](../contracts/openapi/public-api.v1.yaml) |
-| Gateway → customer, ledger, payment, notification | REST | Customer's access token (relayed) | same |
+| Gateway → customer, ledger, payment, notification, insights | REST | Customer's access token (relayed) | same |
 | Ledger → customer (KYC check) | REST `/v1/me` | Customer's token ([ADR 7](adr/0007-kyc-check-by-token-relay.md)) | same |
 | Payment → fraud | gRPC `Score`, 50 ms deadline | internal network | [`fraud.proto`](../contracts/proto/polyglotbank/fraud/v1/fraud.proto) |
 | Payment → ledger (holds) | REST `/v1/ledger/reservations` | `pb-payment`, role `ledger-commands` ([ADR 9](adr/0009-synchronous-ledger-commands-and-saga-recovery.md)) | internal |
+| Notification, insights → customer (`/v1/me`) | REST | Customer's token, relayed | same |
 | Notification → customer (contact) | REST `/internal/v1/customers/{id}/contact` | `pb-notification`, role `customer-contact` ([ADR 10](adr/0010-notifications-from-events.md)) | internal |
 | Services → Kafka | Outbox table → Debezium → topic | Postgres logical replication | [`contracts/avro`](../contracts/avro) |
 
@@ -51,13 +52,36 @@ is planned.
 | Topic | Producer | Events | Consumers |
 | --- | --- | --- | --- |
 | `customer.events` | customer-service | CustomerRegistered, KycApproved, KycRejected | notification-service |
-| `ledger.events` | ledger-service | AccountOpened, FundsDeposited, FundsReserved, ReservationCommitted, ReservationReleased, … | insights-service (Phase 4) |
-| `payment.events` | payment-service | TransferInitiated, TransferStateChanged (with failure reason) | notification-service; insights-service (Phase 4) |
+| `ledger.events` | ledger-service | AccountOpened, FundsDeposited, FundsReserved, ReservationCommitted, ReservationReleased (holds carry amount and currency) | insights-service |
+| `payment.events` | payment-service | TransferInitiated, TransferStateChanged (with failure reason) | notification-service |
 | `ledger.commands`, `fraud.decisions` | — | created for later use | — |
 
 Every topic has `.retry` and `.dlq` companions ([`create-topics.sh`](../platform/kafka/create-topics.sh)).
 Consumers apply each event once through an inbox table and never block a partition on a failure:
 see [ADR 10](adr/0010-notifications-from-events.md) and the [operations guide](operations.md#dead-letters).
+
+## Read side
+
+insights-service is the query side of CQRS ([ADR 11](adr/0011-read-side-from-ledger-events.md)).
+It applies each `ledger.events` event once, through an inbox, to its own tables: `accounts`,
+`entries` (one row per booked movement) and `holds`. `GET /v1/transactions` pages through an
+account's entries newest first, with the balance after each one, using a keyset cursor;
+`GET /v1/statements?month=YYYY-MM` sums a UTC month. Both are routed by the gateway and check
+ownership by relaying the customer's token to customer-service.
+
+The read side is eventually consistent, usually within seconds of a booking.
+[`reconcile.sh`](../scripts/reconcile.sh) compares every account's booked balance and active holds
+with the ledger and is a CI gate.
+
+## Fraud scoring
+
+fraud-service scores each transfer twice and keeps the higher score
+([ADR 12](adr/0012-fraud-model-onnx-hand-over.md)): fixed rules (amount bands, missing device
+fingerprint) and a logistic regression trained in [`ml/fraud-model`](../ml/fraud-model) and run
+with tract, a pure-Rust ONNX runtime. The model reads seven features: amount, currency, hour of
+day, whether the payee is new, the customer's transfers in the last hour and the amount against
+their usual amount; the last three come from a per-customer history kept in memory. Review starts
+at 0.4 and decline at 0.8. Each response names its `model_version` and `rules_version`.
 
 ## Transfer saga
 

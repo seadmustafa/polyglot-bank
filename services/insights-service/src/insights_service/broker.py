@@ -7,8 +7,8 @@ works through the retry topic after the back-off. After :data:`MAX_ATTEMPTS`, or
 :class:`PermanentError`, the event goes to ``<topic>.dlq``. The read side is the only consumer
 of ``ledger.events.retry``, so nothing else sees these copies.
 
-Dead letters are replayed into the retry topic, not back into ``ledger.events``: the payment
-service also reads ``ledger.events``, and a replay is meant for the read side only.
+Dead letters are replayed into the retry topic, not back into ``ledger.events``: other
+consumers may subscribe to ``ledger.events`` later, and a replay is meant for the read side only.
 """
 
 import asyncio
