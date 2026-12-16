@@ -117,6 +117,32 @@ class AccountApiIntegrationTest {
   }
 
   @Test
+  void outboxEventsCarryTheTraceOfTheRequestThatWroteThem() throws Exception {
+    String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    MvcResult created =
+        mvc.perform(
+                post("/v1/accounts")
+                    .with(customer("tracy"))
+                    .header("traceparent", "00-" + traceId + "-00f067aa0ba902b7-01")
+                    .header("Idempotency-Key", "tracy-key-0000000001")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"currency\":\"TRY\"}"))
+            .andReturn();
+    assertThat(created.getResponse().getStatus()).isEqualTo(201);
+    String id = json.readTree(created.getResponse().getContentAsString()).get("accountId").asString();
+
+    String traceparent =
+        jdbc.sql("SELECT traceparent FROM outbox WHERE aggregateid = :id AND type = 'AccountOpened'")
+            .param("id", id)
+            .query(String.class)
+            .single();
+    // Same trace, and a span of this service (not the caller's) as the parent of the consumer.
+    assertThat(traceparent)
+        .matches("^00-" + traceId + "-[0-9a-f]{16}-01$")
+        .doesNotContain("00f067aa0ba902b7");
+  }
+
+  @Test
   void retryIsIdempotentAndKeyReuseIsRefused() throws Exception {
     MvcResult first = openAccount("bob", "bob-key-0000000001", "EUR");
     MvcResult retry = openAccount("bob", "bob-key-0000000001", "EUR");

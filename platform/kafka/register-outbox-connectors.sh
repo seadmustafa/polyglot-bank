@@ -42,7 +42,7 @@ register() {
   "transforms.outbox.table.field.event.key": "aggregateid",
   "transforms.outbox.table.field.event.type": "type",
   "transforms.outbox.table.field.event.payload": "payload",
-  "transforms.outbox.table.fields.additional.placement": "type:header:eventType,occurred_at:header:occurredAt",
+  "transforms.outbox.table.fields.additional.placement": "type:header:eventType,occurred_at:header:occurredAt,traceparent:header:traceparent",
   "transforms.outbox.route.topic.replacement": "\${routedByValue}.events",
   "transforms.outbox.table.expand.json.payload": "true"
 }

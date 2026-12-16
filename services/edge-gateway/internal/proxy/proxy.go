@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/auth"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/httpx"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/ratelimit"
@@ -42,12 +44,14 @@ type Proxy struct {
 // New builds one reverse proxy per upstream.
 func New(opts Options, limiter ratelimit.Limiter, log *slog.Logger) *Proxy {
 	p := &Proxy{opts: opts, limiter: limiter, log: log, proxies: map[string]*httputil.ReverseProxy{}}
-	transport := &http.Transport{
+	// Each upstream call is a client span, and the trace context travels to the service as a
+	// traceparent header that the transport sets (it replaces any the browser sent).
+	transport := otelhttp.NewTransport(&http.Transport{
 		Proxy:                 nil, // service-to-service traffic never leaves through a forward proxy
 		MaxIdleConnsPerHost:   64,
 		IdleConnTimeout:       90 * time.Second,
 		ResponseHeaderTimeout: 10 * time.Second,
-	}
+	})
 	for _, rt := range opts.Routes {
 		target := rt.Upstream
 		p.proxies[rt.Prefix] = &httputil.ReverseProxy{
@@ -58,6 +62,10 @@ func New(opts Options, limiter ratelimit.Limiter, log *slog.Logger) *Proxy {
 				_, sess := auth.FromContext(pr.In.Context())
 				pr.Out.Header.Del("Cookie")
 				pr.Out.Header.Del(auth.CSRFHeader)
+				// Trace context from the internet is never forwarded; the transport writes ours.
+				pr.Out.Header.Del("traceparent")
+				pr.Out.Header.Del("tracestate")
+				pr.Out.Header.Del("baggage")
 				pr.Out.Header.Set("Authorization", "Bearer "+sess.AccessToken)
 				pr.Out.Header.Set("X-Forwarded-For", httpx.ClientIP(pr.In, opts.TrustProxyHeaders))
 				pr.Out.Header.Set("X-Forwarded-Proto", "https")

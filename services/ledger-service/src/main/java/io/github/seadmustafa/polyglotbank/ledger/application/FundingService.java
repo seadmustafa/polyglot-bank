@@ -4,6 +4,7 @@ import io.github.seadmustafa.polyglotbank.ledger.domain.Account;
 import io.github.seadmustafa.polyglotbank.ledger.domain.AccountRepository;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Balances;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
+import io.github.seadmustafa.polyglotbank.ledger.observability.TraceContextCarrier;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -24,12 +25,19 @@ public class FundingService {
   private final AccountRepository accounts;
   private final TransactionOperations tx;
   private final Clock clock;
+  private final TraceContextCarrier trace;
 
-  public FundingService(JdbcClient jdbc, AccountRepository accounts, TransactionOperations tx, Clock clock) {
+  public FundingService(
+      JdbcClient jdbc,
+      AccountRepository accounts,
+      TransactionOperations tx,
+      Clock clock,
+      TraceContextCarrier trace) {
     this.jdbc = jdbc;
     this.accounts = accounts;
     this.tx = tx;
     this.clock = clock;
+    this.trace = trace;
   }
 
   public record Fund(String ownerSubject, UUID accountId, String idempotencyKey, Money amount) {
@@ -132,9 +140,10 @@ public class FundingService {
 
             jdbc.sql(
                     """
-                    INSERT INTO outbox (id, aggregatetype, aggregateid, type, payload, occurred_at)
+                    INSERT INTO outbox
+                        (id, aggregatetype, aggregateid, type, payload, occurred_at, traceparent)
                     VALUES (:id, 'ledger', :account, 'FundsDeposited',
-                            CAST(:payload AS JSONB), :occurredAt)
+                            CAST(:payload AS JSONB), :occurredAt, :traceparent)
                     """)
                 .param("id", UUID.randomUUID())
                 .param("account", account.id().toString())
@@ -148,6 +157,7 @@ public class FundingService {
                         + command.amount().currency().getCurrencyCode()
                         + "\"}")
                 .param("occurredAt", now)
+                .param("traceparent", trace.traceparent())
                 .update();
             Balances balances = accounts.balances(account.id());
             jdbc.sql(

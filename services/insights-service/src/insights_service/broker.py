@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from insights_service import telemetry
 from insights_service.events import (
     HEADER_ATTEMPT,
     HEADER_ERROR,
@@ -53,7 +54,7 @@ class Record(Protocol):
     @property
     def value(self) -> bytes | None: ...
     @property
-    def headers(self) -> Sequence[tuple[str, bytes]]: ...
+    def headers(self) -> Sequence[tuple[str, bytes | None]]: ...
 
 
 class Producer(Protocol):
@@ -84,7 +85,10 @@ def default_backoff(attempt: int) -> timedelta:
 
 
 def to_message(record: Record) -> Message:
-    headers = {name: value.decode("utf-8", "replace") for name, value in record.headers or ()}
+    # Debezium writes a header with no value when an outbox row has no traceparent.
+    headers = {
+        name: (value or b"").decode("utf-8", "replace") for name, value in record.headers or ()
+    }
     key = (record.key or b"").decode("utf-8", "replace").strip('"')
     return Message(
         topic=record.topic,
@@ -98,10 +102,10 @@ def to_message(record: Record) -> Message:
 
 
 def retry_headers(
-    original: Sequence[tuple[str, bytes]], extra: Mapping[str, str]
+    original: Sequence[tuple[str, bytes | None]], extra: Mapping[str, str]
 ) -> list[tuple[str, bytes]]:
     """The original headers without retry metadata, plus extra."""
-    kept = [(name, value) for name, value in original or () if not name.startswith("x-")]
+    kept = [(name, value or b"") for name, value in original or () if not name.startswith("x-")]
     return kept + [(name, value.encode()) for name, value in extra.items()]
 
 
@@ -115,6 +119,7 @@ class ProjectionConsumer:
     now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
     backoff: Callable[[int], timedelta] = default_backoff
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    group: str = "unknown"
 
     async def run_once(self, timeout_ms: int = 1000) -> int:
         """Process one poll and commit it; return how many records it held.
@@ -146,14 +151,30 @@ class ProjectionConsumer:
                 wait = 0
             if wait > 0:
                 await self.sleep(wait)
-        try:
-            await self.handler(message)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # every failure is routed; none may stop the partition
-            await self._route_failure(record, message, exc)
+        # The ledger's trace context rides in the traceparent header the outbox relay writes,
+        # and survives retries and dead letters, so a late projection is still in its trace.
+        with telemetry.consume(
+            message.source_topic,
+            self.group,
+            message.headers,
+            {
+                "messaging.destination.name": message.topic,
+                "messaging.destination.partition.id": str(message.partition),
+                "messaging.kafka.offset": message.offset,
+                "messaging.message.id": message.event_id,
+                "pb.event.type": message.event_type,
+                "pb.event.attempt": message.attempt,
+            },
+        ) as span:
+            try:
+                await self.handler(message)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # every failure is routed; none may stop the partition
+                target = await self._route_failure(record, message, exc)
+                telemetry.mark_failed(span, exc, target)
 
-    async def _route_failure(self, record: Record, message: Message, exc: Exception) -> None:
+    async def _route_failure(self, record: Record, message: Message, exc: Exception) -> str:
         attempt = message.attempt + 1
         target = RETRY_TOPIC
         if isinstance(exc, PermanentError) or attempt > MAX_ATTEMPTS:
@@ -180,6 +201,7 @@ class ProjectionConsumer:
         await self.producer.send_and_wait(
             target, value=record.value, key=record.key, headers=headers
         )
+        return target
 
 
 async def replay_dead_letters(

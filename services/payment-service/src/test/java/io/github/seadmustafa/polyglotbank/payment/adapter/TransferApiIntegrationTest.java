@@ -130,6 +130,48 @@ class TransferApiIntegrationTest {
   }
 
   @Test
+  void transferEventsCarryTheTraceOfTheRequestThatStartedThem() throws Exception {
+    UUID customerId = UUID.randomUUID();
+    String subject = "traced-" + UUID.randomUUID();
+    String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    when(customers.current(anyString()))
+        .thenReturn(new CustomerProfile(customerId, "Test Customer", "test@example.invalid", "APPROVED", Instant.now()));
+    when(fraud.score(any(Transfer.class), eq(customerId)))
+        .thenReturn(
+            ScoreTransferResponse.newBuilder()
+                .setDecision(Decision.DECISION_APPROVE)
+                .setScore(0.1)
+                .build());
+    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
+    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+
+    MvcResult created =
+        mvc.perform(
+                post("/v1/transfers")
+                    .with(customer(subject))
+                    .header("traceparent", "00-" + traceId + "-00f067aa0ba902b7-01")
+                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(transferBody(UUID.randomUUID().toString(), "10.00")))
+            .andExpect(status().isAccepted())
+            .andReturn();
+    String transferId = json.readTree(created.getResponse().getContentAsString()).get("transferId").asString();
+
+    var traceparents =
+        jdbc.sql("SELECT traceparent FROM outbox WHERE aggregateid = :id")
+            .param("id", transferId)
+            .query(String.class)
+            .list();
+    assertThat(traceparents)
+        .isNotEmpty()
+        .allSatisfy(
+            traceparent ->
+                assertThat(traceparent)
+                    .matches("^00-" + traceId + "-[0-9a-f]{16}-01$")
+                    .doesNotContain("00f067aa0ba902b7"));
+  }
+
+  @Test
   void commitFailureReleasesTheLedgerHold() throws Exception {
     UUID customerId = UUID.randomUUID();
     String subject = "transfer-failure-" + UUID.randomUUID();

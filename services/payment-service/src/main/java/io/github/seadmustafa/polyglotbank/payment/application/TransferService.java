@@ -2,6 +2,7 @@ package io.github.seadmustafa.polyglotbank.payment.application;
 
 import io.github.seadmustafa.polyglotbank.payment.domain.Money;
 import io.github.seadmustafa.polyglotbank.payment.domain.TransferState;
+import io.github.seadmustafa.polyglotbank.payment.observability.TraceContextCarrier;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -28,12 +29,19 @@ public class TransferService {
   private final TransactionOperations tx;
   private final Clock clock;
   private final JsonMapper json;
+  private final TraceContextCarrier trace;
 
-  public TransferService(JdbcClient jdbc, TransactionOperations tx, Clock clock, JsonMapper json) {
+  public TransferService(
+      JdbcClient jdbc,
+      TransactionOperations tx,
+      Clock clock,
+      JsonMapper json,
+      TraceContextCarrier trace) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.clock = clock;
     this.json = json;
+    this.trace = trace;
   }
 
   public record Start(
@@ -449,14 +457,16 @@ public class TransferService {
   private void appendEvent(String type, UUID transferId, Instant now, Object payload) {
     jdbc.sql(
             """
-            INSERT INTO outbox (id, aggregatetype, aggregateid, type, payload, occurred_at)
-            VALUES (:id, 'payment', :transfer, :type, CAST(:payload AS JSONB), :now)
+            INSERT INTO outbox
+                (id, aggregatetype, aggregateid, type, payload, occurred_at, traceparent)
+            VALUES (:id, 'payment', :transfer, :type, CAST(:payload AS JSONB), :now, :traceparent)
             """)
         .param("id", UUID.randomUUID())
         .param("transfer", transferId.toString())
         .param("type", type)
         .param("payload", json.writeValueAsString(payload))
         .param("now", Timestamp.from(now))
+        .param("traceparent", trace.traceparent())
         .update();
   }
 

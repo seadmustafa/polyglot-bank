@@ -6,21 +6,27 @@
 
 pub mod features;
 pub mod model;
+pub mod telemetry;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router, middleware};
+use opentelemetry::KeyValue;
+use opentelemetry::metrics::{Counter, Histogram};
 use serde::Serialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tonic::{Request, Response as GrpcResponse, Status as GrpcStatus};
+use tracing::field::Empty;
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::features::{History, TransferFacts, features};
 use crate::model::FraudModel;
@@ -38,6 +44,8 @@ pub const DECLINE_THRESHOLD: f64 = 0.8;
 pub const RULES_VERSION: &str = "1";
 /// Reported when the model could not score a transfer and the rules decided alone.
 pub const RULES_ONLY: &str = "rules-only-1";
+/// Decisions remembered for idempotent retries when `FRAUD_DECISION_CACHE_SIZE` is not set.
+pub const DEFAULT_DECISION_CACHE_SIZE: usize = 100_000;
 
 /// Build metadata returned by `/info`.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -54,9 +62,52 @@ struct InfoResponse {
     rules_version: &'static str,
 }
 
-#[derive(Debug, Default)]
+/// Recent decisions by transfer, so a retried call gets the same answer. Bounded: once full,
+/// the oldest decision is forgotten. Payment-service retries within seconds, so the bound only
+/// has to cover a few minutes of traffic; without it the map grew with every transfer ever
+/// scored.
+#[derive(Debug)]
+struct Decisions {
+    capacity: usize,
+    order: VecDeque<String>,
+    by_transfer: HashMap<String, fraud::ScoreTransferResponse>,
+}
+
+impl Decisions {
+    fn new(capacity: usize) -> Self {
+        let capacity = capacity.max(1);
+        Self {
+            capacity,
+            order: VecDeque::with_capacity(capacity.min(4_096)),
+            by_transfer: HashMap::with_capacity(capacity.min(4_096)),
+        }
+    }
+
+    fn get(&self, transfer_id: &str) -> Option<&fraud::ScoreTransferResponse> {
+        self.by_transfer.get(transfer_id)
+    }
+
+    fn insert(&mut self, transfer_id: String, decision: fraud::ScoreTransferResponse) {
+        if self.by_transfer.contains_key(&transfer_id) {
+            return;
+        }
+        while self.order.len() >= self.capacity {
+            if let Some(oldest) = self.order.pop_front() {
+                self.by_transfer.remove(&oldest);
+            }
+        }
+        self.order.push_back(transfer_id.clone());
+        self.by_transfer.insert(transfer_id, decision);
+    }
+
+    fn len(&self) -> usize {
+        self.by_transfer.len()
+    }
+}
+
+#[derive(Debug)]
 struct Memory {
-    decisions: HashMap<String, fraud::ScoreTransferResponse>,
+    decisions: Decisions,
     history: History,
 }
 
@@ -73,11 +124,20 @@ pub struct AppState {
 impl AppState {
     #[must_use]
     pub fn new(info: Info, model: FraudModel) -> Self {
+        Self::with_decision_cache(info, model, DEFAULT_DECISION_CACHE_SIZE)
+    }
+
+    /// Like [`AppState::new`], remembering at most `decisions` recent decisions (at least one).
+    #[must_use]
+    pub fn with_decision_cache(info: Info, model: FraudModel, decisions: usize) -> Self {
         Self {
             info,
             ready: Arc::new(AtomicBool::new(false)),
             model,
-            memory: Arc::new(Mutex::new(Memory::default())),
+            memory: Arc::new(Mutex::new(Memory {
+                decisions: Decisions::new(decisions),
+                history: History::default(),
+            })),
         }
     }
 
@@ -91,10 +151,40 @@ impl AppState {
     }
 }
 
+/// The service's own metrics, recorded alongside the spans.
+#[derive(Clone)]
+struct Metrics {
+    duration: Histogram<f64>,
+    decisions: Counter<u64>,
+}
+
+impl Metrics {
+    fn new() -> Self {
+        let meter = opentelemetry::global::meter("fraud-service");
+        Self {
+            duration: meter
+                .f64_histogram("rpc.server.call.duration")
+                .with_unit("s")
+                .with_description("Time to answer a gRPC call")
+                .with_boundaries(vec![
+                    0.000_5, 0.001, 0.002_5, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0,
+                ])
+                .build(),
+            decisions: meter
+                .u64_counter("fraud.decisions")
+                .with_description("Transfers scored, by decision")
+                .build(),
+        }
+    }
+}
+
+const RPC_SERVICE: &str = "polyglotbank.fraud.v1.FraudService";
+
 #[derive(Clone)]
 pub struct FraudGrpcService {
     model: FraudModel,
     memory: Arc<Mutex<Memory>>,
+    metrics: Metrics,
 }
 
 impl From<&AppState> for FraudGrpcService {
@@ -102,6 +192,7 @@ impl From<&AppState> for FraudGrpcService {
         Self {
             model: state.model.clone(),
             memory: Arc::clone(&state.memory),
+            metrics: Metrics::new(),
         }
     }
 }
@@ -112,14 +203,89 @@ impl fraud::fraud_service_server::FraudService for FraudGrpcService {
         &self,
         request: Request<fraud::ScoreTransferRequest>,
     ) -> Result<GrpcResponse<fraud::ScoreTransferResponse>, GrpcStatus> {
+        let started = Instant::now();
+        let span = tracing::info_span!(
+            "polyglotbank.fraud.v1.FraudService/ScoreTransfer",
+            otel.kind = "server",
+            rpc.system = "grpc",
+            rpc.service = RPC_SERVICE,
+            rpc.method = "ScoreTransfer",
+            rpc.grpc.status_code = Empty,
+            otel.status_code = Empty,
+            fraud.decision = Empty,
+            fraud.model_version = Empty,
+            fraud.cached = Empty,
+        );
+        // The payment service's trace continues here; a call without one starts a new trace.
+        let _ = span.set_parent(telemetry::parent_context(request.metadata()));
         let input = request.into_inner();
-        let amount = validate_request(&input)?;
+        let result = span.in_scope(|| self.decide(&input));
+        let code = match &result {
+            Ok((decision, cached)) => {
+                span.record("fraud.decision", decision_name(decision.decision));
+                span.record("fraud.model_version", decision.model_version.as_str());
+                span.record("fraud.cached", *cached);
+                if !cached {
+                    self.metrics.decisions.add(
+                        1,
+                        &[
+                            KeyValue::new("fraud.decision", decision_name(decision.decision)),
+                            KeyValue::new("fraud.model_version", decision.model_version.clone()),
+                        ],
+                    );
+                }
+                tonic::Code::Ok
+            }
+            Err(status) => {
+                if status.code() != tonic::Code::InvalidArgument {
+                    span.record("otel.status_code", "ERROR");
+                }
+                status.code()
+            }
+        };
+        span.record("rpc.grpc.status_code", code as i32);
+        self.metrics.duration.record(
+            started.elapsed().as_secs_f64(),
+            &[
+                KeyValue::new("rpc.system", "grpc"),
+                KeyValue::new("rpc.service", RPC_SERVICE),
+                KeyValue::new("rpc.method", "ScoreTransfer"),
+                KeyValue::new("rpc.grpc.status_code", i64::from(code as i32)),
+            ],
+        );
+        result.map(|(decision, _)| GrpcResponse::new(decision))
+    }
+}
+
+/// The decision's name as analysts and dashboards read it.
+fn decision_name(decision: i32) -> &'static str {
+    match fraud::Decision::try_from(decision) {
+        Ok(fraud::Decision::Approve) => "APPROVE",
+        Ok(fraud::Decision::Review) => "REVIEW",
+        Ok(fraud::Decision::Decline) => "DECLINE",
+        _ => "UNSPECIFIED",
+    }
+}
+
+impl FraudGrpcService {
+    /// Scores a transfer, or returns the decision already made for it. The second value says
+    /// whether the decision came from the cache.
+    ///
+    /// Scoring stays under the lock on purpose: velocity and new-payee features must see every
+    /// earlier attempt by the customer, including one being scored at the same moment, or a
+    /// burst of parallel transfers would each look like the first. The benchmark in
+    /// `benches/scoring.rs` keeps the cost of that choice visible.
+    fn decide(
+        &self,
+        input: &fraud::ScoreTransferRequest,
+    ) -> Result<(fraud::ScoreTransferResponse, bool), GrpcStatus> {
+        let amount = validate_request(input)?;
         let mut memory = self
             .memory
             .lock()
             .map_err(|_| GrpcStatus::internal("scoring cache is unavailable"))?;
         if let Some(decision) = memory.decisions.get(&input.transfer_id) {
-            return Ok(GrpcResponse::new(decision.clone()));
+            return Ok((decision.clone(), true));
         }
         let submitted_at = submitted_at(&input.submitted_at);
         let currency = input
@@ -134,7 +300,7 @@ impl fraud::fraud_service_server::FraudService for FraudGrpcService {
             &currency,
             submitted_at,
         );
-        let decision = score(&input, amount, &facts, Some(&self.model));
+        let decision = score(input, amount, &facts, Some(&self.model));
         memory.history.record(
             &input.customer_id,
             &input.destination_iban,
@@ -146,7 +312,15 @@ impl fraud::fraud_service_server::FraudService for FraudGrpcService {
         memory
             .decisions
             .insert(input.transfer_id.clone(), decision.clone());
-        Ok(GrpcResponse::new(decision))
+        Ok((decision, false))
+    }
+
+    /// How many decisions are remembered for retries.
+    #[must_use]
+    pub fn remembered_decisions(&self) -> usize {
+        self.memory
+            .lock()
+            .map_or(0, |memory| memory.decisions.len())
     }
 }
 
@@ -639,5 +813,58 @@ mod tests {
             let error = decide(&service, case).await.err();
             assert_eq!(error.map(|e| e.code()), Some(tonic::Code::InvalidArgument));
         }
+    }
+
+    #[test]
+    fn the_decision_cache_forgets_the_oldest_once_full() {
+        let decision = |id: &str| fraud::ScoreTransferResponse {
+            transfer_id: id.into(),
+            ..fraud::ScoreTransferResponse::default()
+        };
+        let mut decisions = Decisions::new(2);
+        decisions.insert("a".into(), decision("a"));
+        decisions.insert("b".into(), decision("b"));
+        decisions.insert("a".into(), decision("a-again"));
+        assert_eq!(
+            decisions.get("a").map(|d| d.transfer_id.as_str()),
+            Some("a")
+        );
+        decisions.insert("c".into(), decision("c"));
+        assert!(decisions.get("a").is_none());
+        assert!(decisions.get("b").is_some() && decisions.get("c").is_some());
+        assert_eq!(decisions.len(), 2);
+        assert_eq!(Decisions::new(0).capacity, 1);
+    }
+
+    #[tokio::test]
+    async fn the_service_remembers_at_most_the_configured_decisions() {
+        let model = FraudModel::embedded().unwrap_or_else(|error| panic!("model: {error}"));
+        let state = AppState::with_decision_cache(
+            Info {
+                service: "fraud-service".into(),
+                version: "test".into(),
+            },
+            model,
+            3,
+        );
+        let service = FraudGrpcService::from(&state);
+        for transfer in 1..=5 {
+            let input = request(
+                transfer,
+                "100",
+                "TR970099900000001000000001",
+                "2026-12-13T10:00:00Z",
+            );
+            assert!(decide(&service, input).await.is_ok());
+        }
+        assert_eq!(service.remembered_decisions(), 3);
+    }
+
+    #[test]
+    fn decisions_have_readable_names() {
+        assert_eq!(decision_name(fraud::Decision::Approve as i32), "APPROVE");
+        assert_eq!(decision_name(fraud::Decision::Review as i32), "REVIEW");
+        assert_eq!(decision_name(fraud::Decision::Decline as i32), "DECLINE");
+        assert_eq!(decision_name(99), "UNSPECIFIED");
     }
 }

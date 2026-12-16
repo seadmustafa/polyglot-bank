@@ -12,6 +12,7 @@ from insights_service.broker import (
     ProjectionConsumer,
     default_backoff,
     replay_dead_letters,
+    to_message,
 )
 from insights_service.events import Message, PermanentError
 
@@ -26,7 +27,7 @@ class FakeRecord:
     timestamp: int = 0
     key: bytes | None = b'"acc"'
     value: bytes | None = b"{}"
-    headers: Sequence[tuple[str, bytes]] = field(
+    headers: Sequence[tuple[str, bytes | None]] = field(
         default_factory=lambda: [("id", b"e1"), ("eventType", b"FundsDeposited")]
     )
 
@@ -205,3 +206,8 @@ def test_fake_producer_matches_the_aiokafka_signature() -> None:
     real = list(inspect.signature(AIOKafkaProducer.send_and_wait).parameters)
     fake = list(inspect.signature(FakeProducer.send_and_wait).parameters)
     assert fake == real
+
+
+def test_headers_without_a_value_read_as_empty() -> None:
+    record = FakeRecord(headers=[("id", b"e1"), ("traceparent", None)])
+    assert to_message(record).headers == {"id": "e1", "traceparent": ""}

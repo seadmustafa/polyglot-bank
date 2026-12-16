@@ -17,6 +17,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from insights_service import telemetry
 from insights_service.api import ProblemError, Reads, build_router, problem_response
 from insights_service.customers import Customers, CustomerService
 from insights_service.db import migrate, open_pool
@@ -147,21 +148,35 @@ def create_app(
     async def not_found(request: Request, _exc: Any) -> JSONResponse:
         return problem_response(request, 404, "Not Found", "No route matches this request.")
 
+    telemetry.instrument_app(app)
     return app
+
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s trace_id=%(trace_id)s %(message)s"
+
+
+def configure_logging() -> None:
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(telemetry.TraceIdFilter())
 
 
 def run() -> None:
     """Console entry point used by the container."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    configure_logging()
     settings = Settings()
-    if sys.argv[1:2] == ["replay-dlq"]:
-        count = asyncio.run(replay(settings))
-        log.info("dead letters replayed: %d", count)
-        return
-    uvicorn.run(
-        create_app(settings),
-        host=settings.listen_host,
-        port=settings.listen_port,
-        server_header=False,
-        proxy_headers=False,
-    )
+    shutdown = telemetry.setup(settings.service_name, settings.service_version)
+    try:
+        if sys.argv[1:2] == ["replay-dlq"]:
+            count = asyncio.run(replay(settings))
+            log.info("dead letters replayed: %d", count)
+            return
+        uvicorn.run(
+            create_app(settings),
+            host=settings.listen_host,
+            port=settings.listen_port,
+            server_header=False,
+            proxy_headers=False,
+        )
+    finally:
+        shutdown()
