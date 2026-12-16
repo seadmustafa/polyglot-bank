@@ -1,6 +1,6 @@
 """Connection pool and schema migrations for the read model."""
 
-from importlib import resources
+from pathlib import Path
 
 from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
@@ -21,13 +21,11 @@ async def open_pool(dsn: str, max_size: int) -> AsyncConnectionPool[AsyncConnect
 
 def migration_scripts() -> list[tuple[int, str]]:
     """The packaged SQL migrations as (version, script), oldest first."""
-    folder = resources.files("insights_service.migrations")
-    scripts = []
-    for entry in folder.iterdir():
-        name = entry.name
-        if name.endswith(".sql"):
-            scripts.append((int(name.split("_", 1)[0]), entry.read_text(encoding="utf-8")))
-    return sorted(scripts)
+    folder = Path(__file__).parent / "migrations"
+    return sorted(
+        (int(entry.name.split("_", 1)[0]), entry.read_text(encoding="utf-8"))
+        for entry in folder.glob("*.sql")
+    )
 
 
 async def migrate(pool: AsyncConnectionPool[AsyncConnection[TupleRow]]) -> list[int]:

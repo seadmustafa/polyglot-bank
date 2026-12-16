@@ -8,9 +8,31 @@ from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from uuid import UUID
 
-from psycopg import AsyncConnection, sql
+from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool
+
+# One fixed statement: every filter is a bound parameter that is either NULL
+# (filter off) or a value, so no SQL text is ever built from a request.
+_HISTORY = """
+    WITH l AS (
+        SELECT e.*,
+               SUM(CASE WHEN e.direction = 'IN' THEN e.amount ELSE -e.amount END)
+                   OVER (ORDER BY e.booked_at, e.seq) AS balance_after
+        FROM entries e
+        WHERE e.account_id = %(account)s
+    )
+    SELECT l.entry_id, l.account_id, l.direction, l.amount, l.currency, l.category,
+           l.transfer_id, c.iban, l.booked_at, l.balance_after, l.seq
+    FROM l LEFT JOIN accounts c ON c.account_id = l.counterparty_account_id
+    WHERE (%(since)s::timestamptz IS NULL OR l.booked_at >= %(since)s::timestamptz)
+      AND (%(until)s::timestamptz IS NULL OR l.booked_at < %(until)s::timestamptz)
+      AND (%(direction)s::text IS NULL OR l.direction = %(direction)s::text)
+      AND (%(after_at)s::timestamptz IS NULL
+           OR (l.booked_at, l.seq) < (%(after_at)s::timestamptz, %(after_seq)s::bigint))
+    ORDER BY l.booked_at DESC, l.seq DESC
+    LIMIT %(limit)s
+"""
 
 Conn = AsyncConnection[TupleRow]
 
@@ -127,40 +149,18 @@ class ReadModel:
 
     async def history(self, query: HistoryQuery) -> Page:
         """One page of the account's entries, newest first, with the balance after each."""
-        filters = [sql.SQL("TRUE")]
-        params: dict[str, object] = {"account": query.account_id, "limit": query.limit + 1}
-        if query.since is not None:
-            filters.append(sql.SQL("l.booked_at >= %(since)s"))
-            params["since"] = query.since
-        if query.until is not None:
-            filters.append(sql.SQL("l.booked_at < %(until)s"))
-            params["until"] = query.until
-        if query.direction is not None:
-            filters.append(sql.SQL("l.direction = %(direction)s"))
-            params["direction"] = query.direction
-        if query.after is not None:
-            filters.append(sql.SQL("(l.booked_at, l.seq) < (%(after_at)s, %(after_seq)s)"))
-            params["after_at"] = query.after.booked_at
-            params["after_seq"] = query.after.seq
-        statement = sql.SQL(
-            """
-            WITH l AS (
-                SELECT e.*,
-                       SUM(CASE WHEN e.direction = 'IN' THEN e.amount ELSE -e.amount END)
-                           OVER (ORDER BY e.booked_at, e.seq) AS balance_after
-                FROM entries e
-                WHERE e.account_id = %(account)s
-            )
-            SELECT l.entry_id, l.account_id, l.direction, l.amount, l.currency, l.category,
-                   l.transfer_id, c.iban, l.booked_at, l.balance_after, l.seq
-            FROM l LEFT JOIN accounts c ON c.account_id = l.counterparty_account_id
-            WHERE {filters}
-            ORDER BY l.booked_at DESC, l.seq DESC
-            LIMIT %(limit)s
-            """
-        ).format(filters=sql.SQL(" AND ").join(filters))
+        after = query.after
+        params: dict[str, object] = {
+            "account": query.account_id,
+            "limit": query.limit + 1,
+            "since": query.since,
+            "until": query.until,
+            "direction": query.direction,
+            "after_at": after.booked_at if after else None,
+            "after_seq": after.seq if after else None,
+        }
         async with self._pool.connection() as conn:
-            cursor = await conn.execute(statement, params)
+            cursor = await conn.execute(_HISTORY, params)
             rows = await cursor.fetchall()
         entries = [
             Entry(
