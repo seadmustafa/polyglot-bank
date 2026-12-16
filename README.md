@@ -39,6 +39,7 @@ outbox, CQRS and hexagonal architecture fit together in code you can run, test a
 - [Security posture](#security-posture)
 - [Quality engineering](#quality-engineering)
 - [Quick start](#quick-start)
+- [UI screenshots](#ui-screenshots)
 - [Repository layout](#repository-layout)
 - [Roadmap](#roadmap)
 - [Architecture decisions](#architecture-decisions)
@@ -290,6 +291,25 @@ make down     # stop, keep data   ·   make clean  # stop and delete data
 ```
 
 Run `make help` for every target.
+
+<p align="right"><a href="#top">Back to top</a></p>
+
+## UI screenshots
+
+The web app has a welcome screen and a dashboard that changes as a customer completes onboarding.
+These screenshots use sample data; sign-in and registration are handled separately by Keycloak.
+
+### Welcome
+
+![Welcome screen with a sign-in button](docs/screenshots/welcome.png)
+
+### Identity verification
+
+![Dashboard awaiting identity verification, with empty notifications and accounts](docs/screenshots/identity-verification.png)
+
+### Accounts, transfers and notifications
+
+![Verified dashboard showing notifications, accounts, demo funding and a completed transfer](docs/screenshots/dashboard.png)
 
 <p align="right"><a href="#top">Back to top</a></p>
 
