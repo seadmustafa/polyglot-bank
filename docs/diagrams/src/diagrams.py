@@ -127,7 +127,7 @@ def architecture(t: Theme) -> Canvas:
            accent=ACCENT["data"])
     c.zone(448, 834, 412, 108, "Observability", ACCENT["observability"])
     c.card(462, 862, 384, 66, "Grafana LGTM + OpenTelemetry collector",
-           "running; service tracing: Phase 5", icon="grafana", accent=ACCENT["observability"])
+           "traces from every service, SLO dashboards", icon="grafana", accent=ACCENT["observability"])
 
     # CI/CD strip
     c.zone(20, 958, 840, 50, "CI/CD", ACCENT["cicd"])
@@ -410,12 +410,13 @@ def events(t: Theme) -> Canvas:
 # ------------------------------------------------------------------------------------------------
 def pipeline(t: Theme) -> Canvas:
     c = Canvas(W, 558, t, "DevSecOps pipeline",
-               "Every push and pull request runs five GitHub Actions workflows (including docs checks): CI builds and tests each "
-               "language, lints contracts, boots the platform with Docker Compose and runs Playwright "
-               "journeys and chaos journeys, then SonarQube Cloud checks the quality gate. Security runs gitleaks, Semgrep, "
+               "Every push and pull request runs seven GitHub Actions workflows (including docs checks): CI builds and tests each "
+               "language, lints contracts and the Helm chart, boots the platform with Docker Compose and runs Playwright "
+               "journeys, chaos and security journeys; Performance runs k6 against the SLOs and DAST runs OWASP ZAP; "
+               "then SonarQube Cloud checks the quality gate. Security runs gitleaks, Semgrep, "
                "Trivy, Checkov, hadolint and dependency review. CodeQL analyses six languages. On main, "
                "images are scanned, get an SBOM, are pushed to GHCR and signed with cosign.")
-    c.heading(20, 36, "DevSecOps pipeline", "Five workflows on every pull request · all actions pinned by SHA")
+    c.heading(20, 36, "DevSecOps pipeline", "Seven workflows on every pull request · all actions pinned by SHA")
     col = t.text if t.name == "light" else "#CBD5E1"
     langs = [("Go ×3 modules", "go", LANG["Go"], "gofmt · vet · race tests · golangci-lint · gosec · govulncheck"),
              ("Rust", "rust", LANG["Rust"], "fmt · clippy -D warnings · tests · cargo-deny"),
@@ -441,9 +442,9 @@ def pipeline(t: Theme) -> Canvas:
         c.text(836, y + 21, what, 12, t.muted, 500, "end")
     # stage 2
     y2 = 392
-    c.zone(20, y2, 840, 82, "Then, in ci.yml", ACCENT["cicd"])
-    stages = [("Contracts", "Spectral · buf · Avro"), ("Compose boots", "health checks pass"),
-              ("Playwright E2E", "journey + chaos"), ("SonarQube Cloud", "quality gate")]
+    c.zone(20, y2, 840, 82, "Then: ci.yml, performance.yml, dast.yml", ACCENT["cicd"])
+    stages = [("Contracts · Helm", "lint, schemas, kind"), ("Compose + E2E", "journeys, chaos, security"),
+              ("k6 + OWASP ZAP", "SLOs under load, DAST"), ("SonarQube Cloud", "quality gate")]
     x = 34
     for i, (a, b) in enumerate(stages):
         w = 186
@@ -474,12 +475,13 @@ def pyramid(t: Theme) -> Canvas:
                "From bottom to top: unit tests in every language; architecture tests with ArchUnit; "
                "integration tests with Testcontainers PostgreSQL; contract checks of OpenAPI, Protobuf "
                "and Avro plus a generated TypeScript client; Playwright end-to-end and chaos journeys "
-               "(ledger and Kafka outages) with read-side reconciliation. Load and stress tests, "
-               "property-based and consumer contract tests are planned.")
-    c.heading(20, 36, "Testing pyramid", "Solid layers run in CI today · dashed layers are planned")
+               "(ledger and Kafka outages) and security journeys, with read-side reconciliation; at the top, "
+               "k6 load tests judged by the SLOs, nightly chaos under load, and OWASP ZAP as a signed-in "
+               "customer. Property-based, mutation and consumer contract tests are planned for Phase 6.")
+    c.heading(20, 36, "Testing pyramid", "Every layer runs in CI")
     layers = [
-        ("Load · stress", "k6 load, soak and stress tests", "Phase 5", None),
-        ("End-to-end", "Playwright + chaos (ledger, Kafka outages); read side reconciled", None, "play"),
+        ("Load · DAST", "k6 under SLO gates · nightly chaos · ZAP", None, "bolt"),
+        ("End-to-end", "Playwright: journeys, chaos, security (IDOR, CSRF); reconciled", None, "play"),
         ("Contract", "Spectral + OWASP, buf, Avro generator, OpenAPI → TS client drift", None, "stack"),
         ("Integration", "PostgreSQL: holds under concurrency, saga, recovery, read-side projection", None, "db"),
         ("Architecture", "ArchUnit: hexagonal layers in customer, ledger, payment", None, "stack"),
@@ -502,7 +504,7 @@ def pyramid(t: Theme) -> Canvas:
         c.text(cx, y + 40, what, 12, t.muted, 500, "middle")
         if plan:
             c.pill(cx + half_top + 22, y + 26, f"Planned · {plan}", ACCENT["planned"], 11)
-    c.text(20, 444, "Not yet: property-based tests, consumer-driven contracts (Pact), mutation testing.",
+    c.text(20, 444, "Phase 6: property-based tests, consumer-driven contracts (Pact), mutation testing.",
            12, t.muted)
     return c
 
@@ -519,9 +521,9 @@ PHASES = [
      "no lost or double money"),
     (4, "Read side and ML", "done", ["CQRS projections", "History + statements", "ONNX fraud model"],
      "projections = ledger totals"),
-    (5, "Hardening", "planned", ["k6 + chaos suite", "DAST + pentest", "Helm, SLO dashboards"],
+    (5, "Hardening", "done", ["Tracing, SLO alerts", "k6, chaos, DAST", "Helm on Kubernetes"],
      "SLOs met under load"),
-    (6, "Documentation", "planned", ["C4 + ER diagrams", "Sequence diagrams", "User journeys"],
+    (6, "Documentation", "planned", ["C4, ER, sequence diagrams", "User journeys", "mTLS, PII encryption, SSE"],
      "every service documented"),
 ]
 
@@ -529,15 +531,16 @@ PHASES = [
 def roadmap(t: Theme) -> Canvas:
     c = Canvas(W, 470, t, "Roadmap",
                "Six phases. Phase 1 Foundations, Phase 2 Walking skeleton, Phase 3 Transfer saga and "
-               "Phase 4 Read side and ML are done. Phases 5 Hardening and 6 Documentation are planned.")
-    c.heading(20, 36, "Roadmap", "Six phases · four done · no dates promised")
+               "Phase 4 Read side and ML and Phase 5 Hardening are done. Phase 6 Documentation, with the "
+               "remaining hardening items, is planned.")
+    c.heading(20, 36, "Roadmap", "Six phases · five done · no dates promised")
     # three columns x two rows, connected by a track
     cw, chh = 268, 170
     xs = [20, 306, 592]
     ys = [100, 286]
     ty = 84
     c.add(f'<line x1="40" y1="{ty}" x2="840" y2="{ty}" stroke="{t.border}" stroke-width="3" stroke-linecap="round"/>')
-    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * 4 / 6:.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
+    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * 5 / 6:.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
           f'stroke-width="3" stroke-linecap="round"/>')
     for i, (n, title, status, items, gate) in enumerate(PHASES):
         x = xs[i % 3]

@@ -12,5 +12,8 @@ global:
       fraud-service: sha256:0872d052386a5fcf40dfd5f5808d4bed7a035ebd2fb79e0e8c5ad2de77e85a7b
       insights-service: sha256:8c05a1d60f7ee8d4e0ef6a5dd37e916342730adbce1799413599ff1f18d0d3aa
       notification-service: sha256:e37bdbe28f775336c3f6cb20ea5e8a9abc2165af979c61da77f18a78cc8ef497
+  # Exercises the CA mount.
+  postgres:
+    caSecret: postgres-ca
 ingress:
   host: bank.ci.invalid

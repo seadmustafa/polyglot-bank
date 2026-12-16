@@ -125,10 +125,32 @@ spec:
             - name: writable-{{ $i }}
               mountPath: {{ $path }}
             {{- end }}
+            {{- if $c.realIp }}
+            - name: real-ip
+              mountPath: /etc/nginx/snippets/real-ip.conf
+              subPath: real-ip.conf
+              readOnly: true
+            {{- end }}
+            {{- if and $root.Values.global.postgres.caSecret (has "postgres" (default (list) $c.platform)) }}
+            - name: postgres-ca
+              mountPath: /etc/polyglot-bank/postgres
+              readOnly: true
+            {{- end }}
       volumes:
         {{- range $i, $path := (default (list "/tmp") $c.writablePaths) }}
         - name: writable-{{ $i }}
           emptyDir: { sizeLimit: 64Mi }
+        {{- end }}
+        {{- if $c.realIp }}
+        - name: real-ip
+          configMap:
+            name: web-app-real-ip
+        {{- end }}
+        {{- if and $root.Values.global.postgres.caSecret (has "postgres" (default (list) $c.platform)) }}
+        - name: postgres-ca
+          secret:
+            secretName: {{ $root.Values.global.postgres.caSecret }}
+            items: [{ key: ca.crt, path: ca.crt }]
         {{- end }}
 {{- end }}
 {{- end }}

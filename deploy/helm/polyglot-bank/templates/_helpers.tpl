@@ -37,3 +37,9 @@ app.kubernetes.io/component: {{ .name }}
   protocol: TCP
 {{- end }}
 {{- end }}
+
+{{/* TLS parameters for a Postgres URL: the mode, and the mounted CA when one is configured. */}}
+{{- define "pb.pgTls" -}}
+sslmode={{ .Values.global.postgres.sslmode }}
+{{- if .Values.global.postgres.caSecret }}&sslrootcert=/etc/polyglot-bank/postgres/ca.crt{{ end }}
+{{- end -}}
