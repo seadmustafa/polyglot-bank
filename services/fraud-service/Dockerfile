@@ -5,7 +5,9 @@ WORKDIR /src/services/fraud-service
 COPY services/fraud-service/Cargo.toml services/fraud-service/Cargo.lock ./
 COPY services/fraud-service/build.rs ./
 COPY contracts/proto /src/contracts/proto
-RUN mkdir src && echo "fn main() {}" > src/main.rs && touch src/lib.rs \
+# The manifest names a benchmark target, so it needs a file to point at; benches are not built.
+RUN mkdir src benches && echo "fn main() {}" > src/main.rs && touch src/lib.rs \
+    && echo "fn main() {}" > benches/scoring.rs \
     && cargo build --release --locked && rm -rf src
 # The ONNX model from ml/fraud-model is compiled into the binary (ADR 0012).
 COPY services/fraud-service/models ./models

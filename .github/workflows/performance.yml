@@ -13,17 +13,9 @@ on:
   pull_request:
   schedule:
     - cron: "17 1 * * *"
+  # A manual run is the nightly run: full profile and chaos. (Dispatch inputs are kept out on
+  # purpose, so nothing a caller types can change what the workflow builds or runs.)
   workflow_dispatch:
-    inputs:
-      profile:
-        description: Load profile
-        type: choice
-        options: [smoke, ci, full]
-        default: ci
-      chaos:
-        description: Run the chaos journeys under load afterwards
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -37,8 +29,8 @@ env:
   PNPM_VERSION: "10.28.0"
   K6_IMAGE: grafana/k6:1.8.3
   COMPOSE: docker compose --env-file .env -f platform/compose/compose.yaml --profile apps
-  PROFILE: ${{ inputs.profile || (github.event_name == 'schedule' && 'full') || 'ci' }}
-  CHAOS: ${{ inputs.chaos || github.event_name == 'schedule' }}
+  PROFILE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'ci' }}
+  CHAOS: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   load:
