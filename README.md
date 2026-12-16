@@ -351,7 +351,7 @@ docs/                    architecture, operations, testing, ADRs, diagrams (sour
 | 1. Foundations | Monorepo, contracts, local platform, CI with SonarQube and security scans, a runnable service in every language | Every service starts; CI green | Done ([#1](https://github.com/seadmustafa/polyglot-bank/pull/1)) |
 | 2. Walking skeleton | OIDC BFF gateway, KYC, open an account, web app, Playwright E2E | Sign-in → KYC → account passes in CI | Done ([#9](https://github.com/seadmustafa/polyglot-bank/pull/9)) |
 | 3. Transfer saga | Double-entry journal and holds, payment saga with compensation, Rust fraud scoring over gRPC with fallback, analyst review, saga recovery, service identities, outbox relay, notification service with inbox, retry and DLQ, concurrency and chaos tests | No lost or duplicated money under failure | Done ([#14](https://github.com/seadmustafa/polyglot-bank/pull/14)) |
-| 4. Read side and ML | Insights projections, history and statements, fraud-model training and ONNX hand-over | Projections match ledger totals | Done |
+| 4. Read side and ML | Insights projections, history and statements, fraud-model training and ONNX hand-over | Projections match ledger totals | Done ([#15](https://github.com/seadmustafa/polyglot-bank/pull/15)) |
 | 5. Hardening | k6 performance suite, scheduled chaos, tracing in every service, DAST and pentest report, Helm on Kubernetes, SLO dashboards | SLOs met under load | Planned |
 | 6. Documentation | C4, ER and sequence diagrams, user journeys for every service | Every service documented | Planned |
 
