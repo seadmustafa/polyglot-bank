@@ -48,7 +48,7 @@ dependencies {
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
     constraints {
         // gRPC pulls Guava 33.6.0, which has CVE-2026-102554 (denial of service); 33.7.2 fixes it.
-        implementation("com.google.guava:guava:33.7.2-jre")
+        implementation("com.google.guava:guava:33.8.0-jre")
     }
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
