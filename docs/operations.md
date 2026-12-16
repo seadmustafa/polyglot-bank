@@ -180,7 +180,7 @@ tier ([ADR 15](adr/0015-helm-for-the-application-tier.md)). Before installing, t
 
 | Platform service | Set in values | Notes |
 | --- | --- | --- |
-| PostgreSQL with the databases and roles from [`init-databases.sh`](../platform/postgres/init-databases.sh) | `global.postgres` | TLS with `verify-full`; put the CA in a Secret and set `global.postgres.caSecret` |
+| PostgreSQL with the databases and roles from [`init-databases.sh`](../platform/postgres/init-databases.sh) | `global.postgres` | TLS with `verify-full`; put the CA in a Secret and set `global.postgres.caFrom` |
 | Kafka, Kafka Connect with Debezium, Schema Registry, the topics from [`create-topics.sh`](../platform/kafka/create-topics.sh) | `global.kafka.bootstrap` | Register the outbox connectors after the services have migrated (see above) |
 | Valkey | `global.valkey.addr` | Gateway sessions |
 | Keycloak with the [realm](../platform/keycloak/realm-polyglot-bank.json) | `global.oidc` | The issuer as browsers see it, and the address pods use |

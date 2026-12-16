@@ -14,6 +14,6 @@ global:
       notification-service: sha256:e37bdbe28f775336c3f6cb20ea5e8a9abc2165af979c61da77f18a78cc8ef497
   # Exercises the CA mount.
   postgres:
-    caSecret: postgres-ca
+    caFrom: postgres-ca
 ingress:
   host: bank.ci.invalid

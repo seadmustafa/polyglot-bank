@@ -2,8 +2,9 @@
 # component (edge-gateway, ledger-service, ...), as the services and nginx address each other.
 #
 # Secrets are never values here. Each component reads its secrets from a Secret named after it
-# (secretEnv below), created by whatever the cluster uses: External Secrets from Vault, Sealed
-# Secrets, or a CI step. docs/operations.md lists the keys.
+# (fromSecret below: each env variable and the Secret item it comes from), created by whatever
+# the cluster uses: External Secrets from Vault, Sealed Secrets, or a CI step. docs/operations.md
+# lists the keys.
 
 global:
   image:
@@ -30,7 +31,7 @@ global:
     # (key ca.crt) and name it here; it is mounted read-only into every component that uses
     # Postgres and passed to the driver as sslrootcert.
     sslmode: verify-full
-    caSecret: ""
+    caFrom: ""
   kafka:
     bootstrap: kafka-bootstrap.kafka.svc:9092
   valkey:
@@ -155,10 +156,10 @@ components:
       UPSTREAM_PAYMENT: http://payment-service:8082
       UPSTREAM_NOTIFICATION: http://notification-service:8086
       UPSTREAM_INSIGHTS: http://insights-service:8085
-    secretEnv:
-      OIDC_CLIENT_SECRET: oidc-client-secret
-      VALKEY_PASSWORD: valkey-password
-      SESSION_SECRET: session-secret
+    fromSecret:
+      - { env: OIDC_CLIENT_SECRET, item: oidc-client-secret }
+      - { env: VALKEY_PASSWORD, item: valkey-password }
+      - { env: SESSION_SECRET, item: session-secret }
     calls: [customer-service, ledger-service, payment-service, notification-service, insights-service]
     platform: [dns, valkey, identity, telemetry]
 
@@ -182,8 +183,8 @@ components:
       DB_USERNAME: customer_svc
       OIDC_ISSUER: "{{ .Values.global.oidc.issuer }}"
       OIDC_JWKS_URI: "{{ .Values.global.oidc.internalBase }}/protocol/openid-connect/certs"
-    secretEnv:
-      DB_PASSWORD: db-password
+    fromSecret:
+      - { env: DB_PASSWORD, item: db-password }
     platform: [dns, postgres, identity, telemetry]
 
   ledger-service:
@@ -209,8 +210,8 @@ components:
       CUSTOMER_SERVICE_URL: http://customer-service:8081
       # Demo funding lets customers mint test money. Never on outside a demo (PT-05).
       DEMO_FUNDING_ENABLED: "false"
-    secretEnv:
-      DB_PASSWORD: db-password
+    fromSecret:
+      - { env: DB_PASSWORD, item: db-password }
     calls: [customer-service]
     platform: [dns, postgres, identity, telemetry]
 
@@ -240,9 +241,9 @@ components:
       FRAUD_SERVICE_HOST: fraud-service
       FRAUD_SERVICE_PORT: "9090"
       SERVICE_CLIENT_ID: pb-payment
-    secretEnv:
-      DB_PASSWORD: db-password
-      PB_PAYMENT_CLIENT_SECRET: client-secret
+    fromSecret:
+      - { env: DB_PASSWORD, item: db-password }
+      - { env: PB_PAYMENT_CLIENT_SECRET, item: client-secret }
     calls: [customer-service, ledger-service, fraud-service]
     platform: [dns, postgres, identity, telemetry]
 
@@ -291,8 +292,8 @@ components:
       DATABASE_URL: "postgresql://insights_svc@{{ .Values.global.postgres.host }}:{{ .Values.global.postgres.port }}/insights_db?{{ include `pb.pgTls` . }}"
       KAFKA_BOOTSTRAP: "{{ .Values.global.kafka.bootstrap }}"
       CUSTOMER_SERVICE_URL: http://customer-service:8081
-    secretEnv:
-      PGPASSWORD: db-password
+    fromSecret:
+      - { env: PGPASSWORD, item: db-password }
     calls: [customer-service]
     platform: [dns, postgres, kafka, telemetry]
 
@@ -317,8 +318,8 @@ components:
       CUSTOMER_SERVICE_URL: http://customer-service:8081
       OIDC_INTERNAL_BASE: "{{ .Values.global.oidc.internalBase }}"
       SERVICE_CLIENT_ID: pb-notification
-    secretEnv:
-      PGPASSWORD: db-password
-      PB_NOTIFICATION_CLIENT_SECRET: client-secret
+    fromSecret:
+      - { env: PGPASSWORD, item: db-password }
+      - { env: PB_NOTIFICATION_CLIENT_SECRET, item: client-secret }
     calls: [customer-service]
     platform: [dns, postgres, kafka, identity, smtp, telemetry]

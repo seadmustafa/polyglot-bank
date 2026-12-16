@@ -97,12 +97,12 @@ spec:
             - name: {{ $key }}
               value: {{ tpl (toString $value) $root | quote }}
             {{- end }}
-            {{- range $key, $secretKey := $c.secretEnv }}
-            - name: {{ $key }}
+            {{- range $c.fromSecret }}
+            - name: {{ .env }}
               valueFrom:
                 secretKeyRef:
                   name: {{ $name }}
-                  key: {{ $secretKey }}
+                  key: {{ .item }}
             {{- end }}
           startupProbe:
             httpGet: { path: {{ $c.probes.liveness }}, port: http }
@@ -131,7 +131,7 @@ spec:
               subPath: real-ip.conf
               readOnly: true
             {{- end }}
-            {{- if and $root.Values.global.postgres.caSecret (has "postgres" (default (list) $c.platform)) }}
+            {{- if and $root.Values.global.postgres.caFrom (has "postgres" (default (list) $c.platform)) }}
             - name: postgres-ca
               mountPath: /etc/polyglot-bank/postgres
               readOnly: true
@@ -146,10 +146,10 @@ spec:
           configMap:
             name: web-app-real-ip
         {{- end }}
-        {{- if and $root.Values.global.postgres.caSecret (has "postgres" (default (list) $c.platform)) }}
+        {{- if and $root.Values.global.postgres.caFrom (has "postgres" (default (list) $c.platform)) }}
         - name: postgres-ca
           secret:
-            secretName: {{ $root.Values.global.postgres.caSecret }}
+            secretName: {{ $root.Values.global.postgres.caFrom }}
             items: [{ key: ca.crt, path: ca.crt }]
         {{- end }}
 {{- end }}
