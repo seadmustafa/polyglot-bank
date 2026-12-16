@@ -1,0 +1,19 @@
+name: Pull Docker Hub images through mirror.gcr.io
+description: >-
+  Points the runner's Docker daemon at Google's Docker Hub mirror, so compose,
+  Testcontainers and docker pull do not hit Docker Hub's anonymous pull limit.
+  The daemon falls back to Docker Hub for any image the mirror does not have.
+runs:
+  using: composite
+  steps:
+    - name: Configure the registry mirror and restart Docker
+      shell: bash
+      run: |
+        set -euo pipefail
+        config=/etc/docker/daemon.json
+        current="{}"
+        if [ -s "$config" ]; then current="$(sudo cat "$config")"; fi
+        echo "$current" | jq '."registry-mirrors" = ["https://mirror.gcr.io"]' | sudo tee "$config" > /dev/null
+        sudo systemctl restart docker
+        for _ in $(seq 1 30); do docker info > /dev/null 2>&1 && break; sleep 1; done
+        docker info --format '{{json .RegistryConfig.Mirrors}}'

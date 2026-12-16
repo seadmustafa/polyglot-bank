@@ -34,7 +34,8 @@ jobs:
     services:
       # notification-service's store tests run against a real PostgreSQL.
       postgres:
-        image: postgres:18-alpine
+        # Docker Hub image through Google's mirror, which has no anonymous pull limit.
+        image: mirror.gcr.io/library/postgres:18-alpine
         env:
           POSTGRES_HOST_AUTH_METHOD: trust # throw-away test container, never reachable from outside
         ports: ["5432:5432"]
@@ -107,7 +108,8 @@ jobs:
     services:
       # The projection and query tests run against a real PostgreSQL.
       postgres:
-        image: postgres:18-alpine
+        # Docker Hub image through Google's mirror, which has no anonymous pull limit.
+        image: mirror.gcr.io/library/postgres:18-alpine
         env:
           POSTGRES_HOST_AUTH_METHOD: trust # throw-away test container, never reachable from outside
         ports: ["5432:5432"]
@@ -208,6 +210,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-hub-mirror
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -269,6 +272,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-hub-mirror
       - name: Generate secrets
         run: ./scripts/generate-env.sh
       - name: Start infrastructure and wait for health checks
@@ -296,6 +300,7 @@ jobs:
       COMPOSE: docker compose --env-file .env -f platform/compose/compose.yaml --profile apps
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-hub-mirror
       - name: Generate secrets
         run: ./scripts/generate-env.sh
       - name: Start the infrastructure and create topics and schemas
