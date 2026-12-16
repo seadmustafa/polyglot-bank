@@ -41,7 +41,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
     implementation("org.flywaydb:flyway-database-postgresql")
     implementation("io.grpc:grpc-netty-shaded:1.75.0")
-    implementation("io.grpc:grpc-protobuf:1.75.0")
+    implementation("io.grpc:grpc-protobuf:1.86.0")
     implementation("io.grpc:grpc-stub:1.75.0")
     compileOnly("javax.annotation:javax.annotation-api:1.3.2")
     runtimeOnly("org.postgresql:postgresql")
