@@ -10,8 +10,11 @@ RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.13-slim-trixie
 # The runtime needs neither pip nor setuptools; removing them shrinks the attack surface.
-# Apply Debian security fixes published after the base image was built.
-RUN apt-get update \
+# Apply Debian security fixes published after the base image was built. CI passes the
+# date as SECURITY_REFRESH, so a cached layer never keeps fixes out for more than a day.
+ARG SECURITY_REFRESH=local
+RUN echo "security fixes as of ${SECURITY_REFRESH}" \
+    && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall --yes --root-user-action=ignore pip setuptools \

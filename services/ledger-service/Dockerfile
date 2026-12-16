@@ -24,8 +24,11 @@ RUN sh /opt/gradle-${GRADLE_VERSION}/bin/gradle :services:ledger-service:bootJar
     && java -Djarmode=tools -jar services/ledger-service/build/libs/app.jar extract --layers --launcher --destination /out
 
 FROM eclipse-temurin:25-jre-noble
-# Apply Ubuntu security fixes published after the base image was built.
-RUN apt-get update \
+# Apply Ubuntu security fixes published after the base image was built. CI passes the
+# date as SECURITY_REFRESH, so a cached layer never keeps fixes out for more than a day.
+ARG SECURITY_REFRESH=local
+RUN echo "security fixes as of ${SECURITY_REFRESH}" \
+    && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app

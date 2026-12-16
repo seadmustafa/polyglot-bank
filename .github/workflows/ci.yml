@@ -275,6 +275,14 @@ jobs:
       - uses: ./.github/actions/docker-hub-mirror
       - name: Generate secrets
         run: ./scripts/generate-env.sh
+      - name: Pull images (retries ride out registry rate limits)
+        run: |
+          for attempt in 1 2 3 4 5; do
+            docker compose --env-file .env -f platform/compose/compose.yaml pull --quiet --ignore-buildable && exit 0
+            echo "::warning::image pull attempt $attempt failed; retrying"
+            sleep $((attempt * 20))
+          done
+          exit 1
       - name: Start infrastructure and wait for health checks
         run: |
           docker compose --env-file .env -f platform/compose/compose.yaml up -d --wait --wait-timeout 600 \
@@ -303,6 +311,14 @@ jobs:
       - uses: ./.github/actions/docker-hub-mirror
       - name: Generate secrets
         run: ./scripts/generate-env.sh
+      - name: Pull images (retries ride out registry rate limits)
+        run: |
+          for attempt in 1 2 3 4 5; do
+            $COMPOSE pull --quiet --ignore-buildable && exit 0
+            echo "::warning::image pull attempt $attempt failed; retrying"
+            sleep $((attempt * 20))
+          done
+          exit 1
       - name: Start the infrastructure and create topics and schemas
         run: |
           $COMPOSE up -d --wait --wait-timeout 600 \
