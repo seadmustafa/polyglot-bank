@@ -293,6 +293,26 @@ jobs:
           docker compose --env-file .env -f platform/compose/compose.yaml run --rm vault-init
       - name: Keycloak realm is imported
         run: curl -fsS http://localhost:8180/realms/polyglot-bank/.well-known/openid-configuration | grep -q '"issuer"'
+      - name: SLO rules match their generator
+        run: python3 scripts/generate-slo-rules.py && git diff --exit-code platform/observability/rules/
+      - name: Prometheus config and SLO rules load, and the burn-rate alerts pass their unit tests
+        run: |
+          lgtm="docker compose --env-file .env -f platform/compose/compose.yaml exec -T otel-lgtm"
+          $lgtm /otel-lgtm/prometheus/promtool check config /otel-lgtm/prometheus.yaml
+          $lgtm sh -c 'cd /otel-lgtm/rules && /otel-lgtm/prometheus/promtool test rules slo.rules.test.yaml'
+          # Loaded by the running Prometheus, not just valid on disk.
+          for i in $(seq 1 30); do
+            groups=$(curl -fsS http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/rules |
+              jq '[.data.groups[] | select(.file | endswith("slo.rules.yaml"))] | length')
+            [ "$groups" -gt 0 ] && { echo "$groups SLO rule groups loaded"; break; }
+            [ "$i" = 30 ] && { echo "SLO rules not loaded"; exit 1; }
+            sleep 2
+          done
+      - name: Grafana provisioned the Polyglot Bank dashboards
+        run: |
+          for uid in pb-slos pb-services; do
+            curl -fsS "http://localhost:3000/api/dashboards/uid/$uid" | jq -e '.dashboard.title' || { echo "missing dashboard $uid"; exit 1; }
+          done
       - name: Logs on failure
         if: failure()
         run: docker compose --env-file .env -f platform/compose/compose.yaml logs --no-color --tail 200

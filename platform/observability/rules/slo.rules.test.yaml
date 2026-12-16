@@ -1,0 +1,107 @@
+# Unit tests for the SLO rules: promtool test rules rules/slo.rules.test.yaml
+rule_files:
+  - slo.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # 10 requests a second through the gateway, one in eleven a 503: about 9% errors.
+  - name: an outage burns the budget and pages
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{service_name="edge-gateway", http_route="/v1/accounts", http_request_method="GET", http_response_status_code="200"}'
+        values: '0+600x180'
+      - series: 'http_server_request_duration_seconds_count{service_name="edge-gateway", http_route="/v1/accounts", http_request_method="GET", http_response_status_code="503"}'
+        values: '0+60x180'
+      # Health checks are not part of the SLO.
+      - series: 'http_server_request_duration_seconds_count{service_name="edge-gateway", http_route="/health/ready", http_request_method="GET", http_response_status_code="503"}'
+        values: '0+6000x180'
+    promql_expr_test:
+      - expr: round(slo:sli_error:ratio_rate5m{slo="api-availability"}, 0.001)
+        eval_time: 60m
+        exp_samples:
+          - labels: '{slo="api-availability"}'
+            value: 0.091
+      - expr: round(slo:error_budget:remaining_ratio30d{slo="api-availability"})
+        eval_time: 60m
+        exp_samples:
+          # 9% errors against a 0.1% budget: the budget is spent about ninety times over.
+          - labels: '{slo="api-availability"}'
+            value: -90
+    alert_rule_test:
+      - alertname: SloErrorBudgetBurnFast
+        eval_time: 60m
+        exp_alerts:
+          - exp_labels: { slo: api-availability, severity: page }
+            exp_annotations:
+              summary: "api-availability: 2% of the 30-day error budget gone in an hour"
+              description: >-
+                The api-availability SLO is burning its error budget at more than 14.4 times the
+                sustainable rate over 1h and 5m. See docs/operations.md, "When an SLO alert fires".
+      - alertname: SloErrorBudgetBurnSlow
+        eval_time: 60m
+        exp_alerts:
+          - exp_labels: { slo: api-availability, severity: ticket }
+            exp_annotations:
+              summary: "api-availability: on course to spend the whole error budget"
+              description: >-
+                The api-availability SLO is burning its error budget at more than 1 times the
+                sustainable rate over 3d and 6h. See docs/operations.md, "When an SLO alert fires".
+
+  # The same traffic with one error in two thousand stays inside the 0.1% budget.
+  - name: a healthy system raises nothing
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{service_name="edge-gateway", http_route="/v1/transfers", http_request_method="POST", http_response_status_code="202"}'
+        values: '0+2000x180'
+      - series: 'http_server_request_duration_seconds_count{service_name="edge-gateway", http_route="/v1/transfers", http_request_method="POST", http_response_status_code="500"}'
+        values: '0+1x180'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="edge-gateway", http_route="/v1/transfers", http_request_method="POST", http_response_status_code="202", le="0.5"}'
+        values: '0+1990x180'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="edge-gateway", http_route="/v1/transfers", http_request_method="POST", http_response_status_code="202", le="1"}'
+        values: '0+1999x180'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="edge-gateway", http_route="/v1/transfers", http_request_method="POST", http_response_status_code="500", le="0.5"}'
+        values: '0+1x180'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="edge-gateway", http_route="/v1/transfers", http_request_method="POST", http_response_status_code="500", le="1"}'
+        values: '0+1x180'
+    promql_expr_test:
+      - expr: round(slo:sli_error:ratio_rate1h, 0.0001)
+        eval_time: 120m
+        exp_samples:
+          - labels: '{slo="api-availability"}'
+            value: 0.0005
+          # 10 of 2001 slower than 500 ms: inside the 1% budget.
+          - labels: '{slo="api-latency"}'
+            value: 0.005
+          - labels: '{slo="transfer-latency"}'
+            value: 0.0005
+    alert_rule_test:
+      - alertname: SloErrorBudgetBurnFast
+        eval_time: 120m
+      - alertname: SloErrorBudgetBurnHigh
+        eval_time: 120m
+      - alertname: SloErrorBudgetBurnSteady
+        eval_time: 120m
+      - alertname: SloErrorBudgetBurnSlow
+        eval_time: 120m
+
+  # Fraud scores: one in a hundred slower than 25 ms is ten times the 0.1% budget.
+  - name: slow fraud scoring pages after the short window agrees
+    interval: 1m
+    input_series:
+      - series: 'rpc_server_call_duration_seconds_count{service_name="fraud-service", rpc_method="ScoreTransfer", rpc_grpc_status_code="0"}'
+        values: '0+3000x180'
+      - series: 'rpc_server_call_duration_seconds_bucket{service_name="fraud-service", rpc_method="ScoreTransfer", rpc_grpc_status_code="0", le="0.025"}'
+        values: '0+2970x180'
+    alert_rule_test:
+      - alertname: SloErrorBudgetBurnFast
+        eval_time: 60m
+      - alertname: SloErrorBudgetBurnHigh
+        eval_time: 60m
+        exp_alerts:
+          - exp_labels: { slo: fraud-latency, severity: page }
+            exp_annotations:
+              summary: "fraud-latency: 5% of the 30-day error budget gone in six hours"
+              description: >-
+                The fraud-latency SLO is burning its error budget at more than 6 times the
+                sustainable rate over 6h and 30m. See docs/operations.md, "When an SLO alert fires".

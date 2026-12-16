@@ -18,6 +18,8 @@ x-app: &app
   tmpfs: ["/tmp"]
   environment: &app-env
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    # Spring Boot leaves metric export off unless asked; the other SDKs export by default.
+    OTEL_METRICS_EXPORTER: otlp
     SERVICE_VERSION: ${SERVICE_VERSION:-dev}
 
 services:
@@ -235,6 +237,12 @@ services:
     <<: *restart
     # Grafana, Prometheus, Tempo, Loki and an OpenTelemetry collector in one development image.
     image: grafana/otel-lgtm:0.42.0
+    volumes:
+      # SLO recording rules and burn-rate alerts, and the Polyglot Bank dashboards (docs/slos.md).
+      - ../observability/prometheus.yaml:/otel-lgtm/prometheus.yaml:ro
+      - ../observability/rules:/otel-lgtm/rules:ro
+      - ../observability/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/polyglot-bank.yaml:ro
+      - ../observability/grafana/dashboards:/otel-lgtm/polyglot-bank-dashboards:ro
     ports:
       - "127.0.0.1:3000:3000"
       - "127.0.0.1:4317:4317"
