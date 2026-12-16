@@ -1,3 +1,4 @@
+import inspect
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -51,8 +52,12 @@ class FakeProducer:
         topic: str,
         value: bytes | None = None,
         key: bytes | None = None,
+        partition: int | None = None,
+        timestamp_ms: int | None = None,
         headers: list[tuple[str, bytes]] | None = None,
     ) -> object:
+        assert partition is None
+        assert timestamp_ms is None
         self.sent.append((topic, value, key, {k: v.decode() for k, v in headers or []}))
         return None
 
@@ -191,3 +196,12 @@ async def test_replay_sends_dead_letters_to_retry_as_first_attempt() -> None:
     assert topic == RETRY_TOPIC
     assert headers == {"id": "e1", "x-attempt": "1", "x-original-topic": "ledger.events"}
     assert fake.commits == 2
+
+
+def test_fake_producer_matches_the_aiokafka_signature() -> None:
+    """The fake must take arguments where aiokafka does, or a wrong call passes the tests."""
+    from aiokafka import AIOKafkaProducer
+
+    real = list(inspect.signature(AIOKafkaProducer.send_and_wait).parameters)
+    fake = list(inspect.signature(FakeProducer.send_and_wait).parameters)
+    assert fake == real

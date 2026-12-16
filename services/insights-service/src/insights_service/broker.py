@@ -57,11 +57,15 @@ class Record(Protocol):
 
 
 class Producer(Protocol):
+    """The part of aiokafka's producer used here, with its parameters in the same order."""
+
     async def send_and_wait(
         self,
         topic: str,
         value: bytes | None = None,
         key: bytes | None = None,
+        partition: int | None = None,
+        timestamp_ms: int | None = None,
         headers: list[tuple[str, bytes]] | None = None,
     ) -> object: ...
 
@@ -173,7 +177,9 @@ class ProjectionConsumer:
                 HEADER_ERROR: f"{type(exc).__name__}: {exc}"[:500],
             },
         )
-        await self.producer.send_and_wait(target, record.value, record.key, headers)
+        await self.producer.send_and_wait(
+            target, value=record.value, key=record.key, headers=headers
+        )
 
 
 async def replay_dead_letters(
@@ -196,7 +202,9 @@ async def replay_dead_letters(
             headers = retry_headers(
                 record.headers, {HEADER_ATTEMPT: "1", HEADER_ORIGINAL_TOPIC: TOPIC}
             )
-            await producer.send_and_wait(RETRY_TOPIC, record.value, record.key, headers)
+            await producer.send_and_wait(
+                RETRY_TOPIC, value=record.value, key=record.key, headers=headers
+            )
         await consumer.commit()
         replayed += len(records)
     return replayed

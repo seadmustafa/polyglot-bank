@@ -65,7 +65,7 @@ test('a new customer verifies identity, funds two accounts and completes a trans
   const history = page.getByRole('list', { name: 'Account history' })
   await expect(history).toContainText('Transfer to', { timeout: 45_000 })
   await expect(history).toContainText('Demo funds added')
-  await expect(page.getByLabel('This month')).toContainText('Money out')
+  await expect(page.getByLabel('Month figures')).toContainText('Money out')
 
   // A reload keeps the session, accounts and transfer history.
   await page.reload()

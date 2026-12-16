@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { currentMonth, describeTransaction } from './activity'
+import { currentMonth, describeTransaction, recentMonths } from './activity'
 import { formatIban, formatMoney, kycLabel } from './format'
 
 /** A tiny in-memory gateway: just enough of the contract for the screens. */
@@ -14,6 +14,7 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
     notifications: [] as Record<string, unknown>[],
     history: [] as (Record<string, unknown> & { accountId: string })[],
     requests: [] as Request[],
+    statementMonths: [] as (string | null)[],
   }
   const json = (status: number, body: unknown, type = 'application/json') =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': type } })
@@ -101,6 +102,7 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
     }
     if (path === '/v1/transactions') {
       const query = new URL(req.url).searchParams
+      state.statementMonths.push(query.get('month'))
       const items = state.history.filter((item) => item.accountId === query.get('accountId'))
       const start = Number(query.get('cursor') ?? '0')
       const limit = Number(query.get('limit') ?? '20')
@@ -110,6 +112,7 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
     }
     if (path === '/v1/statements') {
       const query = new URL(req.url).searchParams
+      state.statementMonths.push(query.get('month'))
       const items = state.history.filter((item) => item.accountId === query.get('accountId'))
       const total = (direction: string) =>
         items
@@ -493,10 +496,15 @@ describe('activity', () => {
     expect(history).toHaveTextContent('Transfer to TR97 0099 9000 0000 1000 0000 02')
     expect(history).toHaveTextContent('Demo funds added')
 
-    const month = await screen.findByLabelText('This month')
+    const month = await screen.findByLabelText('Month figures')
     expect(month).toHaveTextContent('Money in')
     expect(month.textContent?.replace(/\s/gu, ' ')).toContain('TRY 110.00')
     expect(month.textContent?.replace(/\s/gu, ' ')).toContain('TRY 20.00')
+
+    const [thisMonth = '', lastMonth = ''] = recentMonths()
+    expect(state.statementMonths).toContain(thisMonth)
+    await user.selectOptions(screen.getByLabelText('Statement month'), lastMonth)
+    await waitFor(() => expect(state.statementMonths).toContain(lastMonth))
 
     await user.click(screen.getByRole('button', { name: 'Show older' }))
     await waitFor(() => expect(within(history).getAllByRole('listitem')).toHaveLength(12))
@@ -529,6 +537,8 @@ describe('activity', () => {
   it('names months in UTC and describes each kind of transaction', () => {
     expect(currentMonth(new Date('2026-12-31T23:30:00Z'))).toBe('2026-12')
     expect(currentMonth(new Date('2027-01-01T00:30:00+03:00'))).toBe('2026-12')
+    expect(recentMonths(new Date('2027-02-28T12:00:00Z'), 3)).toEqual(['2027-02', '2027-01', '2026-12'])
+    expect(recentMonths(new Date('2026-12-16T12:00:00Z'))).toHaveLength(12)
     const base = {
       transactionId: 't',
       accountId,

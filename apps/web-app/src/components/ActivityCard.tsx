@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { problemMessage, type Account, type Statement } from '../api/client'
 import { useHistory, useStatement } from '../api/hooks'
-import { currentMonth, describeTransaction } from '../activity'
+import { currentMonth, describeTransaction, recentMonths } from '../activity'
 import { formatIban, formatMoney } from '../format'
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
 
 /**
- * History and this month's statement for one account. Both come from the read side (CQRS), which
+ * History and a monthly statement for one account. Both come from the read side (CQRS), which
  * follows the ledger through Kafka, so a new transaction can take a few seconds to appear.
  */
 export function ActivityCard({ accounts }: { accounts: Account[] }) {
@@ -33,12 +33,20 @@ export function ActivityCard({ accounts }: { accounts: Account[] }) {
 }
 
 function MonthSummary({ account }: { account: Account }) {
-  const month = currentMonth()
+  const [months] = useState(() => recentMonths())
+  const [month, setMonth] = useState(() => currentMonth())
   const statement = useStatement(account.accountId, month)
   return (
     <>
-      <h3>{monthName.format(new Date(`${month}-01T00:00:00Z`))}</h3>
-      {statement.isPending && <p className="muted">Loading this month…</p>}
+      <label htmlFor="statement-month">Statement month</label>
+      <select id="statement-month" value={month} onChange={(event) => setMonth(event.target.value)}>
+        {months.map((item) => (
+          <option value={item} key={item}>
+            {monthName.format(new Date(`${item}-01T00:00:00Z`))}
+          </option>
+        ))}
+      </select>
+      {statement.isPending && <p className="muted">Loading the statement…</p>}
       {statement.isError && (
         <p role="alert" className="error">
           {problemMessage(statement.error)}
@@ -52,7 +60,7 @@ function MonthSummary({ account }: { account: Account }) {
 function StatementFigures({ statement }: { statement: Statement }) {
   const money = (value: { amount: string; currency: string }) => formatMoney(value.amount, value.currency)
   return (
-    <dl className="figures" aria-label="This month">
+    <dl className="figures" aria-label="Month figures">
       <div>
         <dt>Opening balance</dt>
         <dd>{money(statement.openingBalance)}</dd>
