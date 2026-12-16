@@ -41,6 +41,7 @@ outbox, CQRS and hexagonal architecture fit together in code you can run, test a
 - [Quality engineering](#quality-engineering)
 - [Quick start](#quick-start)
 - [Repository layout](#repository-layout)
+- [Known limitations](#known-limitations)
 - [Roadmap](#roadmap)
 - [Architecture decisions](#architecture-decisions)
 - [Tech stack](#tech-stack)
@@ -56,14 +57,15 @@ repository builds a small bank end to end so those gaps can be shown, tested and
 
 - Show distributed-system patterns (saga, outbox, inbox, CQRS, idempotency) in plain, readable code.
 - Pick each language for a reason that a test or benchmark can check, not for variety.
-- Treat security and quality as part of the build: every pull request runs tests, SonarQube Cloud
-  and six security scanners.
+- Treat security and quality as part of the build: every pull request runs the tests of every
+  language, end-to-end and chaos journeys, SonarQube Cloud and the security scanners.
 - Keep it runnable on a laptop with one command.
 
 ### Non-goals
 
-- Not a production bank: KYC uses a stub verifier and there is no real money movement.
-- No Kubernetes in Phases 1–2; Docker Compose only. Helm is **Planned (Phase 5)**.
+- Not a production bank: KYC uses a stub verifier, the fraud model is trained on synthetic data
+  and there is no real money movement.
+- No Kubernetes yet; Docker Compose only. Helm is **Planned (Phase 5)**.
 - No workflow engine: the saga is hand-built on purpose ([ADR 0003](docs/adr/0003-hand-built-saga-orchestrator.md)).
 
 <p align="right"><a href="#top">Back to top</a></p>
@@ -91,8 +93,8 @@ repository builds a small bank end to end so those gaps can be shown, tested and
   ledger ([`projection.py`](services/insights-service/src/insights_service/projection.py),
   [`reconcile.sh`](scripts/reconcile.sh)).
 - **A fraud model trained in Python, run in Rust.** A seeded, gated logistic regression is
-  exported to ONNX and compiled into the Rust scorer, and golden vectors prove both sides compute
-  the same thing ([`ml/fraud-model`](ml/fraud-model), [`model.rs`](services/fraud-service/src/model.rs)).
+  exported to ONNX and compiled into the Rust scorer, which checks the model's sha256 at start-up;
+  golden vectors prove both sides compute the same thing ([`ml/fraud-model`](ml/fraud-model), [`model.rs`](services/fraud-service/src/model.rs)).
 - **Chaos-tested.** CI stops the ledger in the middle of a transfer and stops Kafka during one, and
   checks that every transfer finishes once and every event arrives
   ([`chaos.spec.ts`](tests/e2e/tests/chaos.spec.ts)).
@@ -102,7 +104,9 @@ repository builds a small bank end to end so those gaps can be shown, tested and
 - **Safe retries.** Opening an account takes an `Idempotency-Key`; a replay returns the first answer
   ([`JdbcIdempotencyStore`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/adapter/persistence/JdbcIdempotencyStore.java)).
 - **Supply chain.** Every image is scanned, gets an SBOM and is signed with cosign on `main`
-  ([`images.yml`](.github/workflows/images.yml)); every action is pinned by commit SHA.
+  ([`images.yml`](.github/workflows/images.yml)); every action is pinned by commit SHA. Operating
+  system security fixes are reapplied at least daily, so a cached build layer cannot hold back a
+  published fix.
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -188,14 +192,14 @@ One language per workload, each chosen for a property we intend to measure
   <img src="docs/diagrams/signin-flow-light.svg" width="880" alt="Sequence diagram. Sign in: the browser calls /auth/login through nginx; the gateway redirects to Keycloak with state, nonce and a PKCE challenge and sets a login cookie; after sign-in Keycloak redirects back to /auth/callback; the gateway exchanges the code with the PKCE verifier, checks state, nonce, issuer, audience and authorised party, stores the tokens encrypted in Valkey and sets an HttpOnly, Secure, SameSite Strict session cookie. API call: the browser posts to /v1/accounts with a CSRF header and an Idempotency-Key; the gateway loads and refreshes the session and forwards the access token as a Bearer header with cookies stripped; the ledger checks KYC with the customer service using the same token and returns 201.">
 </picture>
 
-### Transfer saga (Built, Phase 3)
+### Transfer saga (Done, Phase 3)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/transfer-saga-dark.svg">
   <img src="docs/diagrams/transfer-saga-light.svg" width="880" alt="State machine. INITIATED, then SCREENING with a gRPC call to the Rust fraud service; approve moves to RESERVING, review to HELD_FOR_REVIEW, decline to REJECTED. An analyst approves a held transfer (to RESERVING) or rejects it. RESERVING places a hold in the ledger; a placed hold moves to SETTLING, a rejection to FAILED. SETTLING commits the hold and moves to COMPLETED; a rejected commit moves to FAILED with the hold released. Ledger commands are REST calls under payment-service's own identity, idempotent per transfer. A recovery job claims transfers idle for more than 30 seconds and resumes them.">
 </picture>
 
-### Event flow (Done)
+### Event flow (Done, Phases 3 and 4)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/event-flow-dark.svg">
@@ -229,6 +233,12 @@ What is in place today, each item linked to where it lives:
 - **Demo money is local only:** deposits are off unless `DEMO_FUNDING_ENABLED=true` (set by
   Compose) and capped per request.
 - **Errors:** RFC 9457 problem details without stack traces or messages.
+- **Model integrity:** fraud-service refuses to start if the embedded model's sha256 differs from
+  its metadata, and the training tool writes only to fraud-service's model directory: it takes no
+  path from the command line ([`model.rs`](services/fraud-service/src/model.rs),
+  [`cli.py`](ml/fraud-model/src/fraud_model/cli.py)).
+- **Read side SQL:** one fixed, parameterised query per endpoint; no SQL is assembled from input
+  ([`read_model.py`](services/insights-service/src/insights_service/read_model.py)).
 - **Containers:** read-only root file systems, all capabilities dropped, `no-new-privileges`, ports
   bound to `127.0.0.1` ([`compose.yaml`](platform/compose/compose.yaml)).
 - **Secrets:** generated into a git-ignored `.env` by [`generate-env.sh`](scripts/generate-env.sh);
@@ -246,7 +256,7 @@ in [SECURITY.md](SECURITY.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/testing-pyramid-dark.svg">
-  <img src="docs/diagrams/testing-pyramid-light.svg" width="880" alt="Testing pyramid, bottom to top: unit tests in all six languages; ArchUnit architecture tests; Testcontainers PostgreSQL integration tests for accounts, holds under concurrency, the saga and its recovery; contract checks for OpenAPI, Protobuf, Avro and the generated TypeScript client; Playwright end-to-end journeys. Playwright end-to-end and chaos journeys (ledger and Kafka outages). Load and stress tests are planned for phase 5.">
+  <img src="docs/diagrams/testing-pyramid-light.svg" width="880" alt="Testing pyramid, bottom to top: unit tests in all six languages; ArchUnit architecture tests; Testcontainers PostgreSQL integration tests for accounts, holds under concurrency, the saga and its recovery; contract checks for OpenAPI, Protobuf, Avro and the generated TypeScript client; Playwright end-to-end and chaos journeys (ledger and Kafka outages). Load and stress tests are planned for phase 5.">
 </picture>
 
 <picture>
@@ -254,13 +264,24 @@ in [SECURITY.md](SECURITY.md).
   <img src="docs/diagrams/devsecops-pipeline-light.svg" width="880" alt="DevSecOps pipeline. ci.yml builds and tests Go (three modules), Rust, Python, TypeScript and the Java and Kotlin services with linters and vulnerability checks, then lints contracts, boots the platform with Docker Compose, runs Playwright and chaos journeys and checks the SonarQube Cloud quality gate. security.yml and codeql.yml run gitleaks, Semgrep, Trivy, Checkov, hadolint, dependency review and CodeQL. images.yml on main builds eight images, gates on Trivy, writes a CycloneDX SBOM, pushes to GHCR and signs with cosign.">
 </picture>
 
-**Gates that fail a pull request:** any test, linter or type check; contract lint; generated client
-out of date; Compose platform not healthy; an outbox connector not running or no events reaching
-Kafka; a Playwright or chaos journey; the read side not matching the ledger; an event in a
-dead-letter topic; a fraud model below its quality gate or whose golden vectors disagree; the SonarQube Cloud quality
-gate;
-fixable high or critical vulnerabilities (Trivy); a secret in the history (gitleaks); a stale
-diagram, broken link or Markdown lint error ([`docs.yml`](.github/workflows/docs.yml)).
+**Gates that fail a pull request:**
+
+- any test, linter or type check, in every language, or coverage under 80% in the Python and
+  web projects;
+- contract lint, or a generated client that is out of date;
+- the Compose platform not healthy, an outbox connector not running or no events reaching Kafka;
+- a Playwright or chaos journey, the read side not matching the ledger, or any event in a
+  dead-letter topic;
+- a fraud model below its quality gate, or golden vectors that disagree between Python and Rust;
+- the SonarQube Cloud quality gate;
+- fixable high or critical vulnerabilities in dependencies or images (Trivy), or a secret in the
+  history (gitleaks);
+- a stale diagram, a broken link or a Markdown lint error ([`docs.yml`](.github/workflows/docs.yml)).
+
+**Built to stay green.** Shared CI runners hit public registry limits, so CI pulls Docker Hub images
+through Google's mirror ([`docker-hub-mirror`](.github/actions/docker-hub-mirror/action.yml)),
+retries image pulls with back-off, and downloads Trivy's databases from three registries in turn.
+A red build should mean a real problem.
 
 **Not yet:** property-based tests, consumer-driven contract tests, mutation tests, load and stress
 tests, and a scheduled chaos suite **(Planned, Phase 5)**. The full list is in
@@ -271,7 +292,7 @@ tests, and a scheduled chaos suite **(Planned, Phase 5)**. The full list is in
 ## Quick start
 
 **Prerequisites:** Docker with Compose v2, GNU make, bash and openssl. For the end-to-end tests
-also Node.js 24 and pnpm 10.
+also Node.js 24 and pnpm 10; for model training, [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/seadmustafa/polyglot-bank.git && cd polyglot-bank
@@ -325,6 +346,8 @@ ml/fraud-model/          Python: fraud model training, quality gate and ONNX exp
 contracts/               OpenAPI, Protobuf, Avro (+ generator)
 platform/                Compose, Keycloak realm, Kafka topics, Postgres and Vault init
 tests/e2e/               Playwright journeys
+scripts/                 secrets generation and read-side reconciliation
+.github/                 CI, security, image and docs workflows; shared actions
 docs/                    architecture, operations, testing, ADRs, diagrams (sources in docs/diagrams/src)
 ```
 
@@ -336,6 +359,22 @@ docs/                    architecture, operations, testing, ADRs, diagrams (sour
 4. [`AccountController.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/adapter/web/AccountController.java) → [`AccountService.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/application/AccountService.java) → [`Account.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Account.java): adapter, application, domain.
 5. [`V1__accounts.sql`](services/ledger-service/src/main/resources/db/migration/V1__accounts.sql): tables, outbox and idempotency keys.
 6. [`onboarding.spec.ts`](tests/e2e/tests/onboarding.spec.ts): the same journey as a test.
+
+<p align="right"><a href="#top">Back to top</a></p>
+
+## Known limitations
+
+Deliberate trade-offs today, each a candidate for a later phase:
+
+- **Fraud history is per instance and in memory.** Velocity and usual-amount features reset when
+  fraud-service restarts, and two instances would each see only their own traffic.
+- **The fraud model is strict and trained on synthetic data.** Review is at 0.4 and decline at
+  0.8; these thresholds need tuning against real outcomes before anyone relies on them.
+- **A read-side rebuild is bounded by Kafka retention.** Replaying `ledger.events` from scratch
+  works for 7 days of history; older history needs a snapshot or a backfill from the ledger.
+- **Events from before Phase 4 carry no amounts.** The read side sends them to its dead-letter
+  topic after its retries rather than guess; a one-off backfill would be needed for older data.
+- **Statements use UTC months**, not the customer's time zone.
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -422,6 +461,11 @@ Only technology used in the repository today. Planned additions are listed in th
 ![Grafana LGTM](https://img.shields.io/badge/Grafana_LGTM-F46800?style=flat-square&logo=grafana&logoColor=white)
 ![OpenTelemetry collector](https://img.shields.io/badge/OpenTelemetry_collector-425CC7?style=flat-square&logo=opentelemetry&logoColor=white)
 ![Prometheus endpoints](https://img.shields.io/badge/Actuator_Prometheus-E6522C?style=flat-square&logo=prometheus&logoColor=white)
+
+**Machine learning**
+![scikit-learn](https://img.shields.io/badge/scikit--learn-F7931E?style=flat-square&logo=scikitlearn&logoColor=white)
+![ONNX](https://img.shields.io/badge/ONNX-005CED?style=flat-square&logo=onnx&logoColor=white)
+![tract](https://img.shields.io/badge/tract_ONNX_runtime-B7410E?style=flat-square&logo=rust&logoColor=white)
 
 **Quality and testing**
 ![SonarQube Cloud](https://img.shields.io/badge/SonarQube_Cloud-126ED3?style=flat-square&logo=sonarqubecloud&logoColor=white)
