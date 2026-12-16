@@ -99,3 +99,40 @@ func TestPerUserRateLimit(t *testing.T) {
 		t.Fatalf("codes = %d, %d", first.Code, second.Code)
 	}
 }
+
+func TestSecurityHeadersAreSentOnce(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "max-age=60")
+		w.Header().Set("Set-Cookie", "upstream=1")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "{}")
+	}))
+	defer upstream.Close()
+	p := newProxy(t, map[string]string{"/v1/accounts": upstream.URL}, 10)
+
+	// Stand in for the gateway's server middleware, which sets these before the proxy runs.
+	gateway := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		withSession(p.Handler()).ServeHTTP(w, r)
+	})
+	rec := httptest.NewRecorder()
+	gateway.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/accounts", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got := rec.Header().Values("X-Content-Type-Options"); len(got) != 1 || got[0] != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want one nosniff", got)
+	}
+	if got := rec.Header().Values("Cache-Control"); len(got) != 1 || got[0] != "no-store" {
+		t.Errorf("Cache-Control = %q, want the gateway's no-store only", got)
+	}
+	if rec.Header().Get("Set-Cookie") != "" {
+		t.Error("upstream cookie reached the browser")
+	}
+	if rec.Header().Get("Content-Type") != "application/json" {
+		t.Error("ordinary upstream headers must pass through")
+	}
+}

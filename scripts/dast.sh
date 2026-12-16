@@ -64,21 +64,37 @@ zap_options=(
   -config "scanner.maxRuleDurationInMins=3"
 )
 
+# The OpenAPI import sends one request to every operation before the active scan starts, and
+# ZAP's URL exclusions do not apply to that import. So the scanner gets a copy of the contract
+# without the sign-in, callback and sign-out operations: a POST to /auth/logout during the import
+# would end the scan's session, and everything after it would only attack the sign-in wall.
+awk '
+  /^  \/auth\/(login|callback|logout):/ { skip = 1; next }
+  skip && (/^  \// || /^[^ #]/) { skip = 0 }
+  !skip
+' contracts/openapi/public-api.v1.yaml >"$OUT/api.yaml"
+if grep -qE '^  /auth/(login|callback|logout):' "$OUT/api.yaml" || ! grep -q '^  /v1/transfers:' "$OUT/api.yaml"; then
+  echo "could not prepare the scanner's copy of the API contract" >&2
+  exit 1
+fi
+cp platform/security/zap/rules.tsv "$OUT/rules.tsv"
+
+# ZAP sees only the reports folder, which holds its inputs and is writable by its own user.
 zap() {
-  docker run --rm --network host -v "$PWD:/zap/wrk:rw" "$ZAP_IMAGE" "$@"
+  docker run --rm --network host -v "$PWD/$OUT:/zap/wrk:rw" "$ZAP_IMAGE" "$@"
 }
 
 status=0
 echo "baseline scan of $TARGET"
-zap zap-baseline.py -t "$TARGET" -c platform/security/zap/rules.tsv -I \
-  -J "$OUT/baseline.json" -r "$OUT/baseline.html" -w "$OUT/baseline.md" || status=$?
+zap zap-baseline.py -t "$TARGET" -c rules.tsv -I \
+  -J baseline.json -r baseline.html -w baseline.md || status=$?
 [ "$status" -le 2 ] || { echo "baseline scan did not run (exit $status)" >&2; exit "$status"; }
 
-echo "API scan of $TARGET from contracts/openapi/public-api.v1.yaml"
+echo "API scan of $TARGET from contracts/openapi/public-api.v1.yaml, without the sign-in operations"
 status=0
-zap zap-api-scan.py -t contracts/openapi/public-api.v1.yaml -f openapi -O "$TARGET" \
-  -c platform/security/zap/rules.tsv -I \
-  -J "$OUT/api.json" -r "$OUT/api.html" -w "$OUT/api.md" \
+zap zap-api-scan.py -t api.yaml -f openapi -O "$TARGET" \
+  -c rules.tsv -I \
+  -J api.json -r api.html -w api.md \
   -z "${zap_options[*]@Q}" || status=$?
 [ "$status" -le 2 ] || { echo "API scan did not run (exit $status)" >&2; exit "$status"; }
 

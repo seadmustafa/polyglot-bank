@@ -20,6 +20,20 @@ import (
 // MaxBodyBytes caps request bodies; no API call needs more.
 const MaxBodyBytes = 1 << 20
 
+// gatewayOwnedHeaders are the response headers the gateway's server middleware sets on every
+// response. Upstream copies are dropped so the browser sees each one once, with the gateway's value.
+var gatewayOwnedHeaders = []string{
+	"Strict-Transport-Security",
+	"X-Content-Type-Options",
+	"X-Frame-Options",
+	"Referrer-Policy",
+	"Content-Security-Policy",
+	"Cache-Control",
+	"Cross-Origin-Opener-Policy",
+	"Cross-Origin-Resource-Policy",
+	"Permissions-Policy",
+}
+
 // Route maps a path prefix to an upstream service.
 type Route struct {
 	Prefix   string // for example "/v1/accounts"
@@ -73,6 +87,11 @@ func New(opts Options, limiter ratelimit.Limiter, log *slog.Logger) *Proxy {
 			ModifyResponse: func(resp *http.Response) error {
 				// Only the gateway sets cookies on the browser.
 				resp.Header.Del("Set-Cookie")
+				// The gateway already wrote its own defensive headers; the reverse proxy adds the
+				// upstream's on top, which would send each one twice ("nosniff, nosniff").
+				for _, name := range gatewayOwnedHeaders {
+					resp.Header.Del(name)
+				}
 				return nil
 			},
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {

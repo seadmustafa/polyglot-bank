@@ -17,8 +17,11 @@ system the way an attacker would, through the same nginx and gateway as a browse
 3. **API scan** of every operation in `contracts/openapi/public-api.v1.yaml`: active rules for
    injection (SQL, command, path traversal, XXE, SSTI), cross-site scripting, CRLF, buffer and
    format string tests, and the passive rules on every response. Sign-in, the callback and
-   sign-out are excluded: sign-out would end the scanner's session, and sign-in is rate limited
-   by address. The scan stops after 15 minutes (`ZAP_MAX_MINUTES`).
+   sign-out are left out: sign-out would end the scanner's session, and sign-in is rate limited
+   by address. ZAP's OpenAPI import calls every operation once before the scan, and its URL
+   exclusions do not cover that import, so the script hands ZAP a copy of the contract without
+   those three operations (`dast-reports/api.yaml`) and keeps the exclusions as a second guard.
+   The scan stops after 15 minutes (`ZAP_MAX_MINUTES`).
 
 The workflow raises the gateway's per-customer rate limit (`RATE_LIMIT_PER_MINUTE`) for the scan,
 so ZAP's thousands of requests are answered instead of refused with 429.
