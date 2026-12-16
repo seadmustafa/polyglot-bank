@@ -67,6 +67,7 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		"TRUST_PROXY_HEADERS":   "maybe",
 		"RATE_LIMIT_PER_MINUTE": "-1",
 		"UPSTREAM_LEDGER":       "ledger:8083",
+		"UPSTREAM_INSIGHTS":     "insights:8085",
 		"SESSION_IDLE_TTL":      "0",
 	}
 	for key, value := range cases {

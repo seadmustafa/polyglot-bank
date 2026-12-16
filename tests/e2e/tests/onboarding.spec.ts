@@ -60,6 +60,13 @@ test('a new customer verifies identity, funds two accounts and completes a trans
     .poll(() => subjectsFor(user.username), { timeout: 45_000 })
     .toEqual(expect.arrayContaining(['Transfer sent', 'Identity verified', 'Welcome to Polyglot Bank']))
 
+  // The read side (insights-service) follows ledger.events into its own database (CQRS), so the
+  // deposit and the transfer reach the account history a few seconds after booking.
+  const history = page.getByRole('list', { name: 'Account history' })
+  await expect(history).toContainText('Transfer to', { timeout: 45_000 })
+  await expect(history).toContainText('Demo funds added')
+  await expect(page.getByLabel('This month')).toContainText('Money out')
+
   // A reload keeps the session, accounts and transfer history.
   await page.reload()
   await expect(page.getByRole('row', { name: /^TR\d\d 0099.*ACTIVE/ })).toHaveCount(2)

@@ -68,6 +68,7 @@ type Upstreams struct {
 	Ledger       string
 	Payment      string
 	Notification string
+	Insights     string
 }
 
 // Load reads the configuration from environment variables and applies safe defaults.
@@ -89,6 +90,7 @@ func Load() (Config, error) {
 			Ledger:       strings.TrimRight(envconfig.String("UPSTREAM_LEDGER", "http://localhost:8083"), "/"),
 			Payment:      strings.TrimRight(envconfig.String("UPSTREAM_PAYMENT", "http://localhost:8082"), "/"),
 			Notification: strings.TrimRight(envconfig.String("UPSTREAM_NOTIFICATION", "http://localhost:8086"), "/"),
+			Insights:     strings.TrimRight(envconfig.String("UPSTREAM_INSIGHTS", "http://localhost:8085"), "/"),
 		},
 	}
 	cfg.OIDC.InternalBase = strings.TrimRight(envconfig.String("OIDC_INTERNAL_BASE", cfg.OIDC.PublicBase), "/")
@@ -128,6 +130,7 @@ func (c Config) validate() error {
 		"UPSTREAM_LEDGER":       c.Upstreams.Ledger,
 		"UPSTREAM_PAYMENT":      c.Upstreams.Payment,
 		"UPSTREAM_NOTIFICATION": c.Upstreams.Notification,
+		"UPSTREAM_INSIGHTS":     c.Upstreams.Insights,
 	} {
 		u, err := url.Parse(raw)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

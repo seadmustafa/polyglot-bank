@@ -9,6 +9,8 @@ export type TransferRequest = components['schemas']['TransferRequest']
 export type SessionState = components['schemas']['SessionState']
 export type Problem = components['schemas']['Problem']
 export type Currency = components['schemas']['Currency']
+export type Transaction = components['schemas']['Transaction']
+export type Statement = components['schemas']['Statement']
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 

@@ -104,6 +104,17 @@ jobs:
     defaults:
       run:
         working-directory: services/insights-service
+    services:
+      # The projection and query tests run against a real PostgreSQL.
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throw-away test container, never reachable from outside
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      INSIGHTS_TEST_DSN: postgresql://postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -264,7 +275,8 @@ jobs:
       - name: Build and start the services
         run: |
           $COMPOSE up -d --build --wait --wait-timeout 900 \
-            customer-service ledger-service payment-service fraud-service notification-service edge-gateway web-app
+            customer-service ledger-service payment-service fraud-service notification-service \
+            insights-service edge-gateway web-app
       - name: Wait until every service is ready
         run: |
           for url in http://localhost:8080/health/ready \
@@ -272,6 +284,7 @@ jobs:
                      http://localhost:8083/actuator/health/readiness \
                      http://localhost:8082/actuator/health/readiness \
                      http://localhost:8084/health/ready \
+                     http://localhost:8085/health/ready \
                      http://localhost:8086/health/ready \
                      http://localhost:5173/auth/session; do
             for i in $(seq 1 60); do
@@ -324,9 +337,11 @@ jobs:
         run: |
           set -a; . ../../.env; set +a
           CHAOS=1 pnpm exec playwright test tests/chaos.spec.ts
+      - name: Read side matches the ledger (Phase 4 exit gate)
+        run: RECONCILE_TIMEOUT=120 ./scripts/reconcile.sh
       - name: Nothing was dead-lettered
         run: |
-          for topic in customer.events.dlq payment.events.dlq; do
+          for topic in customer.events.dlq ledger.events.dlq payment.events.dlq; do
             count=$($COMPOSE exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
               --bootstrap-server kafka:9092 --topic "$topic" --from-beginning \
               --timeout-ms 5000 2>/dev/null | wc -l)

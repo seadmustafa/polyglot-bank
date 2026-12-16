@@ -308,6 +308,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Monthly statement of one of the customer's accounts
+         * @description Opening and closing balance, money in and out, and the number of transactions in one calendar month (UTC), served by the read side. The transactions themselves are listed by `GET /v1/transactions` with `from` and `to`.
+         */
+        get: operations["getStatement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notifications": {
         parameters: {
             query?: never;
@@ -474,6 +494,27 @@ export interface components {
             category?: string;
             /** Format: date-time */
             bookedAt: string;
+            /** @description The account's booked balance right after this transaction. */
+            balanceAfter?: components["schemas"]["Money"];
+        };
+        /**
+         * @description Monthly summary of one account, from the read side. Days are UTC days; the period runs
+         *     from the first to the last day of the month.
+         */
+        Statement: {
+            accountId: components["schemas"]["Uuid"];
+            iban: components["schemas"]["Iban"];
+            month: string;
+            /** Format: date */
+            periodStart: string;
+            /** Format: date */
+            periodEnd: string;
+            openingBalance: components["schemas"]["Money"];
+            totalIn: components["schemas"]["Money"];
+            totalOut: components["schemas"]["Money"];
+            closingBalance: components["schemas"]["Money"];
+            /** Format: int32 */
+            transactionCount: number;
         };
         TransactionPage: {
             items: components["schemas"]["Transaction"][];
@@ -1206,6 +1247,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TransactionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getStatement: {
+        parameters: {
+            query: {
+                accountId: components["schemas"]["Uuid"];
+                month: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statement. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "RateLimit-Limit": components["headers"]["RateLimitLimit"];
+                    "RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
+                    "RateLimit-Reset": components["headers"]["RateLimitReset"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Statement"];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -36,3 +36,13 @@ th, td { text-align: left; padding: 0.4rem 0.25rem; border-bottom: 1px solid #dd
 .notifications li:first-child { border-top: 0; }
 .notifications span { display: block; }
 .notifications time { color: #5b6573; font-size: 0.85rem; }
+.history { list-style: none; padding: 0; margin: 0; }
+.history li {
+  display: grid; grid-template-columns: 1fr auto; gap: 0 1rem; padding: 0.5rem 0; border-top: 1px solid #eef0f3;
+}
+.history li:first-child { border-top: 0; }
+.history time, .history .muted { font-size: 0.85rem; }
+.history .in { color: #0a7d32; }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.5rem; margin: 0.5rem 0 0; }
+.figures dt { font-size: 0.85rem; color: #5b6470; }
+.figures dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
