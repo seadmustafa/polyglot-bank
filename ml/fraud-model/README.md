@@ -12,6 +12,10 @@ uv run pytest              # tests with coverage (80% gate)
 
 Or `make train-fraud-model` from the repository root.
 
+Both commands take `--dir` for another model directory. It must resolve inside the repository
+(after `..` and symlinks), so a mistyped or generated path cannot write or read anywhere else;
+anything outside exits with status 2 before any work starts.
+
 - **Data** is synthetic and seeded ([`data.py`](src/fraud_model/data.py)): the bank has no real
   fraud labels. The same seed always gives the same data, so training is reproducible.
 - **Features v1** ([`features.py`](src/fraud_model/features.py)) are the contract with
