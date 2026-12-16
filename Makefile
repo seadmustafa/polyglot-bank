@@ -2,7 +2,7 @@
 COMPOSE := docker compose --env-file .env -f platform/compose/compose.yaml
 
 .DEFAULT_GOAL := help
-.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e chaos replay-dlq lint-contracts scan
+.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e chaos reconcile replay-dlq train-fraud-model lint-contracts scan
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -47,6 +47,7 @@ test-rust:
 
 test-python:
 	cd services/insights-service && uv run pytest
+	cd ml/fraud-model && uv run pytest
 
 test-web:
 	cd apps/web-app && pnpm install --frozen-lockfile && pnpm test
@@ -62,9 +63,20 @@ chaos: ## Stop the ledger and Kafka during transfers and check nothing is lost (
 	cd tests/e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium && \
 	  set -a && . ../../.env && set +a && CHAOS=1 COMPOSE="$(COMPOSE) --profile apps" pnpm exec playwright test tests/chaos.spec.ts
 
-replay-dlq: ## Send dead-lettered events back to their topic: make replay-dlq TOPIC=payment.events
+train-fraud-model: ## Retrain the fraud model on synthetic data, gate it and write it to fraud-service
+	cd ml/fraud-model && uv run fraud-model train && uv run fraud-model check
+
+reconcile: ## Check that the read side (insights) matches the ledger, account by account
+	./scripts/reconcile.sh
+
+replay-dlq: ## Send dead-lettered events back for another try: make replay-dlq TOPIC=payment.events
 	@test -n "$(TOPIC)" || (echo "usage: make replay-dlq TOPIC=payment.events" && exit 1)
-	$(COMPOSE) --profile apps run --rm notification-service replay-dlq $(TOPIC)
+	@# ledger.events dead letters belong to the read side; they go back to its retry topic only.
+	@if [ "$(TOPIC)" = "ledger.events" ]; then \
+	  $(COMPOSE) --profile apps run --rm insights-service replay-dlq; \
+	else \
+	  $(COMPOSE) --profile apps run --rm notification-service replay-dlq $(TOPIC); \
+	fi
 
 lint-contracts: ## Lint OpenAPI, Protobuf and Avro contracts
 	cd contracts && pnpm install --frozen-lockfile && pnpm lint

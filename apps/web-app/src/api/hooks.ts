@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
 import { useApi } from './ApiContext'
 import type { Account, Currency, TransferRequest } from './client'
@@ -102,6 +102,41 @@ export function useNotifications(enabled: boolean) {
   })
 }
 
+/**
+ * One account's booked history from the read side, newest first, a page at a time. The read
+ * side follows the ledger through Kafka, so the first page refreshes on its own.
+ */
+export function useHistory(accountId: string) {
+  const { api } = useApi()
+  return useInfiniteQuery({
+    queryKey: ['history', accountId],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) => {
+      const { data, error } = await api.GET('/v1/transactions', {
+        params: { query: { accountId, limit: 10, ...(pageParam ? { cursor: pageParam } : {}) } },
+      })
+      if (error || !data) throw error ?? new Error('No history response')
+      return data
+    },
+    getNextPageParam: (page) => page.nextCursor,
+    refetchInterval: 5000,
+  })
+}
+
+/** The monthly statement (UTC month, YYYY-MM) of one account, from the read side. */
+export function useStatement(accountId: string, month: string) {
+  const { api } = useApi()
+  return useQuery({
+    queryKey: ['statement', accountId, month],
+    queryFn: async () => {
+      const { data, error } = await api.GET('/v1/statements', { params: { query: { accountId, month } } })
+      if (error || !data) throw error ?? new Error('No statement response')
+      return data
+    },
+    refetchInterval: 5000,
+  })
+}
+
 export function useCreateTransfer() {
   const { api } = useApi()
   const queryClient = useQueryClient()
@@ -122,6 +157,8 @@ export function useCreateTransfer() {
       attempt.current = null
       void queryClient.invalidateQueries({ queryKey: ['accounts'] })
       void queryClient.invalidateQueries({ queryKey: ['transfers'] })
+      void queryClient.invalidateQueries({ queryKey: ['history'] })
+      void queryClient.invalidateQueries({ queryKey: ['statement'] })
     },
   })
 }

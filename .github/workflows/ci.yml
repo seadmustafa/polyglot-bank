@@ -34,7 +34,8 @@ jobs:
     services:
       # notification-service's store tests run against a real PostgreSQL.
       postgres:
-        image: postgres:18-alpine
+        # Docker Hub image through Google's mirror, which has no anonymous pull limit.
+        image: mirror.gcr.io/library/postgres:18-alpine
         env:
           POSTGRES_HOST_AUTH_METHOD: trust # throw-away test container, never reachable from outside
         ports: ["5432:5432"]
@@ -104,6 +105,18 @@ jobs:
     defaults:
       run:
         working-directory: services/insights-service
+    services:
+      # The projection and query tests run against a real PostgreSQL.
+      postgres:
+        # Docker Hub image through Google's mirror, which has no anonymous pull limit.
+        image: mirror.gcr.io/library/postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # throw-away test container, never reachable from outside
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      INSIGHTS_TEST_DSN: postgresql://postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -125,6 +138,38 @@ jobs:
         with:
           name: coverage-python
           path: services/insights-service/coverage.xml
+          retention-days: 3
+
+  ml:
+    name: ML (fraud-model)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ml/fraud-model
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install
+        run: uv sync --locked
+      - name: Format
+        run: uv run ruff format --check .
+      - name: Lint
+        run: uv run ruff check .
+      - name: Types
+        run: uv run mypy
+      - name: Security scan (bandit)
+        run: uv run bandit -c pyproject.toml -r src
+      - name: Test with coverage
+        run: uv run pytest
+      - name: The committed model passes its checksum, quality gate and golden vectors
+        run: uv run fraud-model check
+      - name: Known vulnerabilities (pip-audit)
+        run: uv run pip-audit --skip-editable
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-ml
+          path: ml/fraud-model/coverage.xml
           retention-days: 3
 
   web:
@@ -165,6 +210,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-hub-mirror
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -226,8 +272,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-hub-mirror
       - name: Generate secrets
         run: ./scripts/generate-env.sh
+      - name: Pull images (retries ride out registry rate limits)
+        run: |
+          for attempt in 1 2 3 4 5; do
+            docker compose --env-file .env -f platform/compose/compose.yaml pull --quiet --ignore-buildable && exit 0
+            echo "::warning::image pull attempt $attempt failed; retrying"
+            sleep $((attempt * 20))
+          done
+          exit 1
       - name: Start infrastructure and wait for health checks
         run: |
           docker compose --env-file .env -f platform/compose/compose.yaml up -d --wait --wait-timeout 600 \
@@ -253,8 +308,17 @@ jobs:
       COMPOSE: docker compose --env-file .env -f platform/compose/compose.yaml --profile apps
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-hub-mirror
       - name: Generate secrets
         run: ./scripts/generate-env.sh
+      - name: Pull images (retries ride out registry rate limits)
+        run: |
+          for attempt in 1 2 3 4 5; do
+            $COMPOSE pull --quiet --ignore-buildable && exit 0
+            echo "::warning::image pull attempt $attempt failed; retrying"
+            sleep $((attempt * 20))
+          done
+          exit 1
       - name: Start the infrastructure and create topics and schemas
         run: |
           $COMPOSE up -d --wait --wait-timeout 600 \
@@ -264,7 +328,8 @@ jobs:
       - name: Build and start the services
         run: |
           $COMPOSE up -d --build --wait --wait-timeout 900 \
-            customer-service ledger-service payment-service fraud-service notification-service edge-gateway web-app
+            customer-service ledger-service payment-service fraud-service notification-service \
+            insights-service edge-gateway web-app
       - name: Wait until every service is ready
         run: |
           for url in http://localhost:8080/health/ready \
@@ -272,6 +337,7 @@ jobs:
                      http://localhost:8083/actuator/health/readiness \
                      http://localhost:8082/actuator/health/readiness \
                      http://localhost:8084/health/ready \
+                     http://localhost:8085/health/ready \
                      http://localhost:8086/health/ready \
                      http://localhost:5173/auth/session; do
             for i in $(seq 1 60); do
@@ -324,9 +390,11 @@ jobs:
         run: |
           set -a; . ../../.env; set +a
           CHAOS=1 pnpm exec playwright test tests/chaos.spec.ts
+      - name: Read side matches the ledger (Phase 4 exit gate)
+        run: RECONCILE_TIMEOUT=120 ./scripts/reconcile.sh
       - name: Nothing was dead-lettered
         run: |
-          for topic in customer.events.dlq payment.events.dlq; do
+          for topic in customer.events.dlq ledger.events.dlq payment.events.dlq; do
             count=$($COMPOSE exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
               --bootstrap-server kafka:9092 --topic "$topic" --from-beginning \
               --timeout-ms 5000 2>/dev/null | wc -l)
@@ -349,7 +417,7 @@ jobs:
 
   sonar:
     name: SonarQube Cloud
-    needs: [go, rust, python, web, jvm]
+    needs: [go, rust, python, ml, web, jvm]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -379,6 +447,10 @@ jobs:
         with:
           name: coverage-python
           path: services/insights-service
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-ml
+          path: ml/fraud-model
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-web

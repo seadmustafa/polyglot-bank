@@ -63,8 +63,8 @@ def architecture(t: Theme) -> Canvas:
                "service, then holds and settlement in the ledger under its own service identity. "
                "Each service owns a PostgreSQL database and writes events to an outbox table that "
                "Debezium relays to Kafka. The Go notification service consumes customer and payment "
-               "events and sends e-mails and in-app notifications; the insights consumer is planned "
-               "for phase 4.")
+               "events and sends e-mails and in-app notifications. The Python insights service projects "
+               "ledger events into its own database and serves history and statements.")
     pc = planned_color(t)
     c.heading(20, 36, "Architecture and service communication",
               "What runs today, and what the next phases add (dashed cards)")
@@ -101,12 +101,12 @@ def architecture(t: Theme) -> Canvas:
     c.card(cols[2], r1, cw, ch, "payment-service", "Java 25 · Spring Boot 4.2", icon="openjdk",
            accent=LANG["Java"], lines=("saga · recovery · reviews",), store="payment_db + outbox")
     c.card(cols[0], r2, cw, ch, "insights-service", "Python 3.13 · FastAPI", icon="python",
-           accent=LANG["Python"], lines=("CQRS read side, statements",), store="insights_db",
-           planned="Phase 4")
+           accent=LANG["Python"], lines=("CQRS read side: history, statements",),
+           store="insights_db + inbox")
     c.card(cols[1], r2, cw, ch, "notification-service", "Go · net/http", icon="go",
            accent=LANG["Go"], lines=("e-mail + in-app, retry/DLQ",), store="notification_db + inbox")
     c.card(cols[2], r2, cw, ch, "fraud-service", "Rust · axum · tokio", icon="rust",
-           accent=LANG["Rust"], lines=("rule-based transfer scoring", "gRPC on :9090, stateless"))
+           accent=LANG["Rust"], lines=("rules + ONNX model (tract)", "gRPC on :9090"))
 
     # Messaging
     c.zone(20, 658, 840, 160, "Messaging", ACCENT["messaging"])
@@ -156,7 +156,8 @@ def architecture(t: Theme) -> Canvas:
     c.text(cols[2] - gap / 2, 456, "holds", 12, ACCENT["core"], 700, "middle")
     c.arrow([(604, 714), (560, 714)], ACCENT["messaging"], dashed=True)
     c.text(582, 706, "CDC", 12, ACCENT["messaging"], 700, "middle")
-    c.arrow([(gx1, 686), (gx1, r2 + ch)], pc, dashed=True, label="ledger.events · Phase 4", at=(gx1, 658))
+    c.arrow([(gx1, 686), (gx1, r2 + ch)], ACCENT["messaging"], dashed=True, label="ledger.events",
+            at=(gx1, 658))
     c.arrow([(gx2, 686), (gx2, r2 + ch)], ACCENT["messaging"], dashed=True,
             label="customer + payment.events", at=(gx2, 658))
 
@@ -348,8 +349,8 @@ def events(t: Theme) -> Canvas:
                "customer-service (registration and KYC), ledger-service (accounts, deposits and holds) and "
                "payment-service (transfer states). Debezium reads each outbox through logical replication "
                "and publishes to Kafka. notification-service consumes customer and payment events through "
-               "an inbox; failures go to .retry topics and, after four attempts, to .dlq. The insights "
-               "consumer is planned.")
+               "an inbox, and insights-service consumes ledger events the same way; failures go to .retry "
+               "topics and, after four attempts, to .dlq.")
     c.heading(20, 36, "Event flow", "Outbox → Debezium → Kafka → consumers, with retry and dead-letter topics")
     pc = planned_color(t)
     col = t.text if t.name == "light" else "#CBD5E1"
@@ -388,18 +389,18 @@ def events(t: Theme) -> Canvas:
         ("ledger-service", "openjdk", LANG["Java"], "ledger.commands (if commands go async)", "later"),
         ("payment-service", "openjdk", LANG["Java"], "fraud.decisions (case updates)", "later"),
         ("notification-service", "go", LANG["Go"], "customer.events, payment.events", None),
-        ("insights-service", "python", LANG["Python"], "ledger.events, payment.events", "Phase 4"),
+        ("insights-service", "python", LANG["Python"], "ledger.events (read side)", None),
     ]
     for i, (name, icon, color, tp, plan) in enumerate(cons):
         x = 20 + (i % 2) * 426
         c.card(x, cy + 12 + (i // 2) * 64, 414, 56, name, tp, icon=icon, accent=color, planned=plan)
-    c.arrow([(704, 322), (704, 382)], pc, dashed=True)
+    c.arrow([(704, 322), (704, 382)], ACCENT["messaging"], dashed=True)
     # retry/dlq explanation
     ry = 528
     c.rect(20, ry, 840, 54, r=10, fill=ACCENT["security"], opacity=t.tint, stroke=ACCENT["security"], sw=0.8)
     c.text(36, ry + 22, "On failure: topic → topic.retry (2 s, 10 s, 50 s) → topic.dlq (kept 28 days) → make replay-dlq",
            12, t.text, 600)
-    c.text(36, ry + 41, "Malformed events go straight to .dlq · the inbox makes redelivery and replay safe (ADR 0010)",
+    c.text(36, ry + 41, "Malformed events go straight to .dlq · the inbox makes redelivery and replay safe (ADR 0010, 0011)",
            12, t.muted)
     return c
 
@@ -473,16 +474,16 @@ def pyramid(t: Theme) -> Canvas:
                "From bottom to top: unit tests in every language; architecture tests with ArchUnit; "
                "integration tests with Testcontainers PostgreSQL; contract checks of OpenAPI, Protobuf "
                "and Avro plus a generated TypeScript client; Playwright end-to-end and chaos journeys "
-               "(ledger and Kafka outages). Load and stress tests, property-based and consumer contract "
-               "tests are planned.")
+               "(ledger and Kafka outages) with read-side reconciliation. Load and stress tests, "
+               "property-based and consumer contract tests are planned.")
     c.heading(20, 36, "Testing pyramid", "Solid layers run in CI today · dashed layers are planned")
     layers = [
         ("Load · stress", "k6 load, soak and stress tests", "Phase 5", None),
-        ("End-to-end", "Playwright journey + chaos (ledger and Kafka outages); 401, CSRF", None, "play"),
+        ("End-to-end", "Playwright + chaos (ledger, Kafka outages); read side reconciled", None, "play"),
         ("Contract", "Spectral + OWASP, buf, Avro generator, OpenAPI → TS client drift", None, "stack"),
-        ("Integration", "Testcontainers PostgreSQL: accounts, holds under concurrency, saga, recovery", None, "db"),
+        ("Integration", "PostgreSQL: holds under concurrency, saga, recovery, read-side projection", None, "db"),
         ("Architecture", "ArchUnit: hexagonal layers in customer, ledger, payment", None, "stack"),
-        ("Unit", "Go · Rust · Python · TS · Java · Kotlin (Money, Iban, KYC, session, OIDC)", None, "bolt"),
+        ("Unit", "Six languages · fraud model gate and golden vectors in Python and Rust", None, "bolt"),
     ]
     colors = ["#F43F5E", "#8B5CF6", "#0EA5E9", "#3B82F6", "#14B8A6", "#10B981"]
     base_y, lh = 74, 58
@@ -516,7 +517,7 @@ PHASES = [
      "sign in → account in E2E"),
     (3, "Transfer saga", "done", ["Saga, recovery, reviews", "Fraud gRPC, outbox relay", "Notifications, DLQ, chaos"],
      "no lost or double money"),
-    (4, "Read side and ML", "planned", ["CQRS projections", "Statements", "ONNX fraud model"],
+    (4, "Read side and ML", "done", ["CQRS projections", "History + statements", "ONNX fraud model"],
      "projections = ledger totals"),
     (5, "Hardening", "planned", ["k6 + chaos suite", "DAST + pentest", "Helm, SLO dashboards"],
      "SLOs met under load"),
@@ -527,16 +528,16 @@ PHASES = [
 
 def roadmap(t: Theme) -> Canvas:
     c = Canvas(W, 470, t, "Roadmap",
-               "Six phases. Phase 1 Foundations, Phase 2 Walking skeleton and Phase 3 Transfer saga are "
-               "done. Phases 4 Read side and ML, 5 Hardening and 6 Documentation are planned.")
-    c.heading(20, 36, "Roadmap", "Six phases · three done · no dates promised")
+               "Six phases. Phase 1 Foundations, Phase 2 Walking skeleton, Phase 3 Transfer saga and "
+               "Phase 4 Read side and ML are done. Phases 5 Hardening and 6 Documentation are planned.")
+    c.heading(20, 36, "Roadmap", "Six phases · four done · no dates promised")
     # three columns x two rows, connected by a track
     cw, chh = 268, 170
     xs = [20, 306, 592]
     ys = [100, 286]
     ty = 84
     c.add(f'<line x1="40" y1="{ty}" x2="840" y2="{ty}" stroke="{t.border}" stroke-width="3" stroke-linecap="round"/>')
-    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * 3 / 6:.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
+    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * 4 / 6:.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
           f'stroke-width="3" stroke-linecap="round"/>')
     for i, (n, title, status, items, gate) in enumerate(PHASES):
         x = xs[i % 3]

@@ -94,11 +94,18 @@ func upstreamRoutes(u config.Upstreams) ([]proxy.Route, error) {
 	if err != nil {
 		return nil, fmt.Errorf("upstream notification: %w", err)
 	}
+	insights, err := url.Parse(u.Insights)
+	if err != nil {
+		return nil, fmt.Errorf("upstream insights: %w", err)
+	}
 	return []proxy.Route{
 		{Prefix: "/v1/me", Upstream: customer},
 		{Prefix: "/v1/accounts", Upstream: ledger},
 		{Prefix: "/v1/transfers", Upstream: payment},
 		{Prefix: "/v1/fraud/reviews", Upstream: payment},
 		{Prefix: "/v1/notifications", Upstream: notification},
+		// The read side (CQRS): history and statements come from insights-service.
+		{Prefix: "/v1/transactions", Upstream: insights},
+		{Prefix: "/v1/statements", Upstream: insights},
 	}, nil
 }

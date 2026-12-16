@@ -15,6 +15,12 @@ concurrency:
   group: images-${{ github.ref }}
   cancel-in-progress: true
 
+# Trivy's databases are tried in order: a 429 from one registry (all are shared by every
+# GitHub runner) falls through to the next instead of failing the scan.
+env:
+  TRIVY_DB_REPOSITORY: public.ecr.aws/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
+  TRIVY_JAVA_DB_REPOSITORY: public.ecr.aws/aquasecurity/trivy-java-db:1,mirror.gcr.io/aquasec/trivy-java-db:1,ghcr.io/aquasecurity/trivy-java-db:1
+
 jobs:
   image:
     name: Image (${{ matrix.name }})
@@ -43,6 +49,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # BuildKit and the Docker Hub base images come through Google's mirror, which has
+          # no anonymous pull limit; BuildKit falls back to Docker Hub if the mirror misses.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - id: refresh
+        name: Date for the security-fix layer
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -56,6 +72,7 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           load: true
+          build-args: SECURITY_REFRESH=${{ steps.refresh.outputs.day }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.name }}

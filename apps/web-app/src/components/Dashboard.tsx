@@ -2,6 +2,7 @@ import type { SessionState } from '../api/client'
 import { problemMessage } from '../api/client'
 import { useAccounts, useLogout, useProfile } from '../api/hooks'
 import { AccountsCard } from './AccountsCard'
+import { ActivityCard } from './ActivityCard'
 import { NotificationsCard } from './NotificationsCard'
 import { ProfileCard } from './ProfileCard'
 import { TransfersCard } from './TransfersCard'
@@ -42,6 +43,7 @@ export function Dashboard({ session }: { session: SessionState }) {
           {profile.data?.kycStatus === 'APPROVED' && accounts.data.length > 0 && (
             <TransfersCard accounts={accounts.data} />
           )}
+          {accounts.data.length > 0 && <ActivityCard accounts={accounts.data} />}
         </>
       )}
     </>

@@ -7,6 +7,8 @@ COPY services/fraud-service/build.rs ./
 COPY contracts/proto /src/contracts/proto
 RUN mkdir src && echo "fn main() {}" > src/main.rs && touch src/lib.rs \
     && cargo build --release --locked && rm -rf src
+# The ONNX model from ml/fraud-model is compiled into the binary (ADR 0012).
+COPY services/fraud-service/models ./models
 COPY services/fraud-service/src ./src
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 

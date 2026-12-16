@@ -15,6 +15,12 @@ concurrency:
   group: security-${{ github.ref }}
   cancel-in-progress: true
 
+# Trivy's databases are tried in order: a 429 from one registry (all are shared by every
+# GitHub runner) falls through to the next instead of failing the scan.
+env:
+  TRIVY_DB_REPOSITORY: public.ecr.aws/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
+  TRIVY_JAVA_DB_REPOSITORY: public.ecr.aws/aquasecurity/trivy-java-db:1,mirror.gcr.io/aquasec/trivy-java-db:1,ghcr.io/aquasecurity/trivy-java-db:1
+
 jobs:
   secrets:
     name: Secrets (gitleaks)

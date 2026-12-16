@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+import { currentMonth, describeTransaction, recentMonths } from './activity'
 import { formatIban, formatMoney, kycLabel } from './format'
 
 /** A tiny in-memory gateway: just enough of the contract for the screens. */
@@ -11,7 +12,9 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
     accounts: [] as Record<string, unknown>[],
     transfers: [] as Record<string, unknown>[],
     notifications: [] as Record<string, unknown>[],
+    history: [] as (Record<string, unknown> & { accountId: string })[],
     requests: [] as Request[],
+    statementMonths: [] as (string | null)[],
   }
   const json = (status: number, body: unknown, type = 'application/json') =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': type } })
@@ -96,6 +99,38 @@ function fakeGateway({ authenticated, kycStatus = 'AWAITING_DOCUMENTS' }: { auth
     if (transferMatch && req.method === 'GET') {
       const transfer = state.transfers.find((item) => item.transferId === transferMatch[1])
       return transfer ? json(200, transfer) : json(404, { title: 'Not Found', status: 404 }, 'application/problem+json')
+    }
+    if (path === '/v1/transactions') {
+      const query = new URL(req.url).searchParams
+      state.statementMonths.push(query.get('month'))
+      const items = state.history.filter((item) => item.accountId === query.get('accountId'))
+      const start = Number(query.get('cursor') ?? '0')
+      const limit = Number(query.get('limit') ?? '20')
+      const page = items.slice(start, start + limit)
+      const nextCursor = start + limit < items.length ? String(start + limit) : undefined
+      return json(200, { items: page, ...(nextCursor ? { nextCursor } : {}) })
+    }
+    if (path === '/v1/statements') {
+      const query = new URL(req.url).searchParams
+      state.statementMonths.push(query.get('month'))
+      const items = state.history.filter((item) => item.accountId === query.get('accountId'))
+      const total = (direction: string) =>
+        items
+          .filter((item) => item.direction === direction)
+          .reduce((sum, item) => sum + Number.parseFloat((item.amount as { amount: string }).amount), 0)
+      const money = (value: number) => ({ amount: value.toFixed(4), currency: 'TRY' })
+      return json(200, {
+        accountId: query.get('accountId'),
+        iban: 'TR970099900000001000000001',
+        month: query.get('month'),
+        periodStart: `${query.get('month')}-01`,
+        periodEnd: `${query.get('month')}-31`,
+        openingBalance: money(0),
+        totalIn: money(total('IN')),
+        totalOut: money(total('OUT')),
+        closingBalance: money(total('IN') - total('OUT')),
+        transactionCount: items.length,
+      })
     }
     if (path === '/auth/logout') return json(200, { logoutUrl: 'http://idp.test/logout' })
     return json(404, { title: 'Not Found', status: 404 }, 'application/problem+json')
@@ -403,6 +438,118 @@ describe('notifications', () => {
     }) as unknown as typeof fetch
     render(<App fetchImpl={failing} />)
     expect(await screen.findByText('Notifications are unavailable.', {}, { timeout: 5000 })).toBeInTheDocument()
+  })
+})
+
+describe('activity', () => {
+  beforeEach(() => {
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn(), search: '', origin: window.location.origin })
+  })
+
+  const accountId = '22222222-2222-4222-8222-000000000001'
+  const otherAccountId = '22222222-2222-4222-8222-000000000002'
+
+  function withAccounts(state: ReturnType<typeof fakeGateway>['state']) {
+    for (const [index, id] of [accountId, otherAccountId].entries()) {
+      state.accounts.push({
+        accountId: id,
+        iban: `TR97009990000000100000000${index + 1}`,
+        currency: 'TRY',
+        status: 'ACTIVE',
+        availableBalance: { amount: '30.0000', currency: 'TRY' },
+        bookedBalance: { amount: '30.0000', currency: 'TRY' },
+        openedAt: '2026-12-12T10:00:00Z',
+      })
+    }
+  }
+
+  function entry(index: number, overrides: Record<string, unknown> = {}) {
+    return {
+      accountId,
+      transactionId: `55555555-5555-4555-8555-${String(index).padStart(12, '0')}`,
+      direction: 'IN',
+      category: 'DEPOSIT',
+      amount: { amount: '10.0000', currency: 'TRY' },
+      balanceAfter: { amount: `${index * 10}.0000`, currency: 'TRY' },
+      bookedAt: '2026-12-15T10:00:00Z',
+      ...overrides,
+    }
+  }
+
+  it('shows the month and the booked history, newest first, with older pages on request', async () => {
+    const user = userEvent.setup()
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withAccounts(state)
+    state.history.push(
+      entry(12, {
+        direction: 'OUT',
+        category: 'TRANSFER',
+        amount: { amount: '20.0000', currency: 'TRY' },
+        counterpartyIban: 'TR970099900000001000000002',
+      }),
+    )
+    for (let index = 11; index >= 1; index -= 1) state.history.push(entry(index))
+    render(<App fetchImpl={fetchImpl} />)
+
+    const history = await screen.findByRole('list', { name: 'Account history' })
+    expect(within(history).getAllByRole('listitem')).toHaveLength(10)
+    expect(history).toHaveTextContent('Transfer to TR97 0099 9000 0000 1000 0000 02')
+    expect(history).toHaveTextContent('Demo funds added')
+
+    const month = await screen.findByLabelText('Month figures')
+    expect(month).toHaveTextContent('Money in')
+    expect(month.textContent?.replace(/\s/gu, ' ')).toContain('TRY 110.00')
+    expect(month.textContent?.replace(/\s/gu, ' ')).toContain('TRY 20.00')
+
+    const [thisMonth = '', lastMonth = ''] = recentMonths()
+    expect(state.statementMonths).toContain(thisMonth)
+    await user.selectOptions(screen.getByLabelText('Statement month'), lastMonth)
+    await waitFor(() => expect(state.statementMonths).toContain(lastMonth))
+
+    await user.click(screen.getByRole('button', { name: 'Show older' }))
+    await waitFor(() => expect(within(history).getAllByRole('listitem')).toHaveLength(12))
+    expect(screen.queryByRole('button', { name: 'Show older' })).not.toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('Show activity for'), otherAccountId)
+    expect(await screen.findByText(/No booked transactions yet/)).toBeInTheDocument()
+  })
+
+  it('shows when history or the statement cannot load', async () => {
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    withAccounts(state)
+    const failing = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request
+      const path = new URL(req.url).pathname
+      const unavailable = (detail: string) =>
+        new Response(JSON.stringify({ title: 'Error', status: 503, detail }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/problem+json' },
+        })
+      if (path === '/v1/transactions') return unavailable('History is unavailable.')
+      if (path === '/v1/statements') return unavailable('Statements are unavailable.')
+      return fetchImpl(input)
+    }) as unknown as typeof fetch
+    render(<App fetchImpl={failing} />)
+    expect(await screen.findByText('History is unavailable.', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByText('Statements are unavailable.', {}, { timeout: 5000 })).toBeInTheDocument()
+  })
+
+  it('names months in UTC and describes each kind of transaction', () => {
+    expect(currentMonth(new Date('2026-12-31T23:30:00Z'))).toBe('2026-12')
+    expect(currentMonth(new Date('2027-01-01T00:30:00+03:00'))).toBe('2026-12')
+    expect(recentMonths(new Date('2027-02-28T12:00:00Z'), 3)).toEqual(['2027-02', '2027-01', '2026-12'])
+    expect(recentMonths(new Date('2026-12-16T12:00:00Z'))).toHaveLength(12)
+    const base = {
+      transactionId: 't',
+      accountId,
+      amount: { amount: '1.0000', currency: 'TRY' as const },
+      bookedAt: '2026-12-15T10:00:00Z',
+    }
+    expect(describeTransaction({ ...base, direction: 'IN', category: 'DEPOSIT' })).toBe('Demo funds added')
+    expect(
+      describeTransaction({ ...base, direction: 'IN', category: 'TRANSFER', counterpartyIban: 'TR970099900000001000000002' }),
+    ).toBe('Transfer from TR97 0099 9000 0000 1000 0000 02')
+    expect(describeTransaction({ ...base, direction: 'OUT', category: 'TRANSFER' })).toBe('Transfer to')
   })
 })
 

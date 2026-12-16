@@ -1,0 +1,57 @@
+[project]
+name = "fraud-model"
+version = "1.0.0"
+description = "Trains the Polyglot Bank fraud model on synthetic data and hands it to fraud-service as ONNX"
+authors = [{ name = "Sead Mustafa" }]
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.3.0",
+    "onnx>=1.19.0",
+    "scikit-learn>=1.7.0",
+]
+
+[project.scripts]
+fraud-model = "fraud_model.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "bandit>=1.9.4",
+    "mypy>=2.4.1",
+    "pip-audit>=2.10.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "RUF", "PT", "NPY"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+packages = ["fraud_model"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# scikit-learn ships no type information; train.py is the only module that imports it.
+module = ["sklearn", "sklearn.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=fraud_model --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=80"
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]

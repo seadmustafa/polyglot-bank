@@ -61,6 +61,42 @@ events go to the DLQ at once ([ADR 10](adr/0010-notifications-from-events.md)).
 3. Replay: `make replay-dlq TOPIC=payment.events`. Each dead letter is sent back to its topic once;
    the consumer's inbox ignores events it already applied, so replaying is safe.
 
+insights-service handles `ledger.events` the same way, with its own `ledger.events.retry` and
+`ledger.events.dlq` ([ADR 11](adr/0011-read-side-from-ledger-events.md)).
+`make replay-dlq TOPIC=ledger.events` sends its dead letters to `ledger.events.retry`, which only
+the read side consumes, so a replay never reaches another consumer of the ledger's events.
+
+## Read side
+
+History and statements come from insights-service's own database, a few seconds behind the
+ledger. To check that it agrees with the ledger:
+
+```bash
+make reconcile   # needs a running stack; RECONCILE_TIMEOUT=90 by default
+```
+
+It compares, for every account, the booked balance and the sum of active holds in `ledger_db` and
+`insights_db`, waits up to the timeout for the read side to catch up, and prints the accounts that
+still differ. A difference that lasts usually means an event is in `ledger.events.dlq`: read it,
+fix the cause and replay it. The read side can be rebuilt by stopping insights-service, emptying
+`insights_db` and resetting its consumer group to the start of `ledger.events`, as long as Kafka
+still holds every event (seven days).
+
+## Fraud model
+
+fraud-service logs `fraud model loaded` with the model version at start-up and reports it at
+`GET localhost:8084/info` and on every decision. It will not start with a model whose checksum
+does not match its metadata. To retrain and check a new model:
+
+```bash
+make train-fraud-model   # train on synthetic data, apply the quality gate, write the model
+```
+
+Then review the metrics in `services/fraud-service/models/fraud-v1.json` and open a pull request;
+fraud-service's tests check the golden vectors ([ADR 12](adr/0012-fraud-model-onnx-hand-over.md)).
+If the model cannot score a transfer, the rules decide alone and the decision says
+`rules-only-1`.
+
 ## Stuck transfers
 
 payment-service resumes transfers that have not moved for 30 seconds every 15 seconds. To see
