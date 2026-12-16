@@ -91,7 +91,13 @@ public class ReservationService {
               "FundsReserved",
               source.id(),
               transferId,
-              "{\"transferId\":\"" + transferId + "\",\"sourceAccountId\":\"" + source.id() + "\"}",
+              "{\"transferId\":\""
+                  + transferId
+                  + "\",\"sourceAccountId\":\""
+                  + source.id()
+                  + "\","
+                  + moneyFields(amount)
+                  + "}",
               now);
           return new Reservation(transferId, source.id(), amount, "ACTIVE");
         });
@@ -192,7 +198,9 @@ public class ReservationService {
                   + destinationId
                   + "\",\"journalEntryId\":\""
                   + journalId
-                  + "\"}",
+                  + "\","
+                  + moneyFields(reservation.amount())
+                  + "}",
               now);
           return new Reservation(transferId, source.id(), reservation.amount(), "COMMITTED");
         });
@@ -285,6 +293,19 @@ public class ReservationService {
             .query(java.math.BigDecimal.class)
             .single();
     return new Money(amount, currency);
+  }
+
+  /**
+   * The amount as the flat {@code "amount"} and {@code "currency"} fields that FundsDeposited also
+   * uses. Money always has four decimal places, so the value is a plain decimal string such as
+   * "30.0000", and the currency is an ISO code: neither needs escaping.
+   */
+  static String moneyFields(Money money) {
+    return "\"amount\":\""
+        + money.amount().toPlainString()
+        + "\",\"currency\":\""
+        + money.currency().getCurrencyCode()
+        + "\"";
   }
 
   private void appendEvent(String type, UUID accountId, UUID transferId, String payload, Timestamp now) {

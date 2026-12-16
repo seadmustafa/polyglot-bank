@@ -279,6 +279,18 @@ class AccountApiIntegrationTest {
     mvc.perform(get("/v1/accounts/" + destination.get("accountId").asString()).with(customer("transfer-user")))
         .andExpect(jsonPath("$.availableBalance.amount").value("30.0000"));
 
+    // The read side (insights-service) rebuilds balances from these events alone, so every event
+    // that moves or holds money carries its amount (Avro contracts FundsReserved, ReservationCommitted).
+    var reserved = json.readTree(outboxPayload("FundsReserved", transferId));
+    assertThat(reserved.get("sourceAccountId").asString()).isEqualTo(sourceId);
+    assertThat(reserved.get("amount").asString()).isEqualTo("30.0000");
+    assertThat(reserved.get("currency").asString()).isEqualTo("TRY");
+    var committed = json.readTree(outboxPayload("ReservationCommitted", transferId));
+    assertThat(committed.get("destinationAccountId").asString())
+        .isEqualTo(destination.get("accountId").asString());
+    assertThat(committed.get("amount").asString()).isEqualTo("30.0000");
+    assertThat(committed.get("currency").asString()).isEqualTo("TRY");
+
     UUID releaseId = UUID.randomUUID();
     mvc.perform(
             post("/v1/ledger/reservations")
@@ -328,6 +340,18 @@ class AccountApiIntegrationTest {
             .query(Integer.class)
             .single();
     assertThat(unbalancedJournals).isZero();
+  }
+
+  private String outboxPayload(String type, UUID transferId) {
+    return jdbc.sql(
+            """
+            SELECT payload::text FROM outbox
+            WHERE type = :type AND payload ->> 'transferId' = :transfer
+            """)
+        .param("type", type)
+        .param("transfer", transferId.toString())
+        .query(String.class)
+        .single();
   }
 
   @Test
