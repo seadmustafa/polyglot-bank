@@ -6,7 +6,11 @@ authors = [{ name = "Sead Mustafa" }]
 license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
+    "aiokafka>=0.15.0",
     "fastapi>=0.167.0",
+    "httpx2>=2.18.1",
+    "psycopg-pool>=3.3.4",
+    "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
     "uvicorn[standard]>=0.56.0",
 ]
@@ -44,6 +48,11 @@ strict = true
 python_version = "3.13"
 packages = ["insights_service"]
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# aiokafka ships no type information; runner.py is the only module that imports it.
+module = ["aiokafka", "aiokafka.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
