@@ -1,0 +1,15 @@
+apiVersion: v2
+name: polyglot-bank
+description: >-
+  Polyglot Bank's eight workloads on Kubernetes: hardened pods, autoscaling, disruption budgets
+  and a default-deny network policy that allows only the calls the architecture makes. Stateful
+  infrastructure (Postgres, Kafka, Keycloak, Valkey, the OpenTelemetry collector) is managed
+  outside the chart; see ADR 0015.
+type: application
+version: 0.1.0
+appVersion: "0.5.0"
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/seadmustafa/polyglot-bank
+sources:
+  - https://github.com/seadmustafa/polyglot-bank
+keywords: [banking, microservices, saga, outbox]

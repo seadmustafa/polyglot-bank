@@ -266,6 +266,54 @@ jobs:
           python3 avro/tools/generate.py
           git diff --exit-code -- avro
 
+  helm:
+    name: Helm chart (lint, schemas, Checkov, admission)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HELM_VERSION: v3.22.2
+      KUBECONFORM_VERSION: v0.8.0
+      KIND_VERSION: v0.33.0
+      KIND_NODE_IMAGE: mirror.gcr.io/kindest/node:v1.34.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Install Helm, kubeconform and kind at pinned versions
+        run: |
+          go install "helm.sh/helm/v3/cmd/helm@${HELM_VERSION}"
+          go install "github.com/yannh/kubeconform/cmd/kubeconform@${KUBECONFORM_VERSION}"
+          go install "sigs.k8s.io/kind@${KIND_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Lint, render and validate against the Kubernetes schemas
+        env:
+          HELM_RENDER_OUT: helm-render
+        run: ./scripts/check-helm.sh
+      - name: Checkov on the rendered manifests
+        uses: bridgecrewio/checkov-action@fbad74212186c2f7e34d7c9ca11520926da12d14 # v12.3150.0
+        with:
+          directory: helm-render
+          framework: kubernetes
+          config_file: .checkov.yaml
+      - uses: ./.github/actions/docker-hub-mirror
+      - name: A real API server admits the chart under the restricted Pod Security Standard
+        env:
+          HELM_RENDER_OUT: helm-render
+          KIND_CLUSTER: polyglot-bank
+          KUBE_VERSIONS: 1.34.0
+        run: |
+          for attempt in 1 2 3; do
+            kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s && break
+            kind delete cluster --name "$KIND_CLUSTER" || true
+            [ "$attempt" -lt 3 ] && sleep 10
+          done
+          ./scripts/check-helm.sh
+      - name: Tear down
+        if: always()
+        run: kind delete cluster --name polyglot-bank || true
+
   compose:
     name: Local platform boots
     runs-on: ubuntu-latest

@@ -1,0 +1,87 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . -}}
+{{- $components := .Values.components -}}
+# Default deny: no pod of the release sends or receives anything a policy below does not allow.
+# Kubelet probes are not subject to NetworkPolicy.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: polyglot-bank-default-deny
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: polyglot-bank
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: polyglot-bank
+  policyTypes: [Ingress, Egress]
+{{- range $name, $c := $components }}
+{{- if $c.enabled }}
+{{- $ctx := dict "root" $root "name" $name "c" $c }}
+{{- /* Who calls this component: every enabled component that lists it in calls. */}}
+{{- $callers := list }}
+{{- range $other, $o := $components }}
+{{- if and $o.enabled (has $name (default (list) $o.calls)) }}
+{{- $callers = append $callers $other }}
+{{- end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "pb.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "pb.selector" $ctx | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- if $callers }}
+    - from:
+        {{- range $callers }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ default $c.port $c.inboundPort }}
+          protocol: TCP
+    {{- end }}
+    {{- if $c.allowFromIngressController }}
+    - from:
+        - namespaceSelector:
+            {{- toYaml $root.Values.networkPolicy.ingressController.namespaceSelector | nindent 12 }}
+          podSelector:
+            {{- toYaml $root.Values.networkPolicy.ingressController.podSelector | nindent 12 }}
+      ports:
+        - port: {{ $c.port }}
+          protocol: TCP
+    {{- end }}
+  egress:
+    {{- range $target := (default (list) $c.calls) }}
+    {{- $t := required (printf "components.%s.calls names %s, which is not a component" $name $target) (get $components $target) }}
+    {{- if $t.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $target }}
+      ports:
+        - port: {{ default $t.port $t.inboundPort }}
+          protocol: TCP
+    {{- end }}
+    {{- end }}
+    {{- range $dep := (default (list) $c.platform) }}
+    {{- $p := required (printf "components.%s.platform names %s, which networkPolicy.platform does not define" $name $dep) (get $root.Values.networkPolicy.platform $dep) }}
+    - to:
+        {{- toYaml $p.to | nindent 8 }}
+      ports:
+        {{- toYaml $p.ports | nindent 8 }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

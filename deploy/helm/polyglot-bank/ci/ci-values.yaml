@@ -1,0 +1,16 @@
+# Values the CI render and kind smoke install use. Real installs set their own.
+global:
+  image:
+    tag: sha-ci
+    # Stand-in digests, so the render exercises the pinned form a release uses.
+    digests:
+      web-app: sha256:a7a1d1b1b26d8785d3cae7a3b8b137b8f08991a2412713846e58baaba5683a4c
+      edge-gateway: sha256:2dd87420c9bf25a76b175c74518d83b440a4432f760021f5d093a213ab0a2359
+      customer-service: sha256:8626c99d3f7645caa84eba22574a073cdc50981dc69b91db32d77aa9780aac47
+      ledger-service: sha256:0d0ea8006c64f2f35023186e3099ba20efa057368fbb6703be381e752fed30f3
+      payment-service: sha256:13d3efdc3a77509cedff4d62f5afd82d577815badfbe9804a6229c2e69b37841
+      fraud-service: sha256:0872d052386a5fcf40dfd5f5808d4bed7a035ebd2fb79e0e8c5ad2de77e85a7b
+      insights-service: sha256:8c05a1d60f7ee8d4e0ef6a5dd37e916342730adbce1799413599ff1f18d0d3aa
+      notification-service: sha256:e37bdbe28f775336c3f6cb20ea5e8a9abc2165af979c61da77f18a78cc8ef497
+ingress:
+  host: bank.ci.invalid

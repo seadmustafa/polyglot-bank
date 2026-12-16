@@ -40,3 +40,4 @@ k6-chaos.log
 
 # DAST reports (scripts/dast.sh)
 dast-reports/
+helm-render/

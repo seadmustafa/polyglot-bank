@@ -1,0 +1,134 @@
+{{- $root := . -}}
+{{- range $name, $c := .Values.components }}
+{{- if $c.enabled }}
+{{- $ctx := dict "root" $root "name" $name "c" $c }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "pb.labels" $ctx | nindent 4 }}
+# No workload talks to the Kubernetes API.
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "pb.labels" $ctx | nindent 4 }}
+  {{- with $c.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if not (and $c.autoscaling $c.autoscaling.enabled) }}
+  replicas: {{ $c.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "pb.selector" $ctx | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels:
+        {{- include "pb.labels" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with $root.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- /* Run as the user the image was built for, so files it owns stay readable. */}}
+      {{- $psc := deepCopy (default $root.Values.global.podSecurityContext $c.podSecurityContext) }}
+      {{- $uid := required (printf "components.%s.user is required" $name) $c.user }}
+      {{- $_ := set $psc "runAsUser" $uid }}
+      {{- $_ := set $psc "runAsGroup" $uid }}
+      {{- $_ := set $psc "fsGroup" $uid }}
+      securityContext:
+        {{- toYaml $psc | nindent 8 }}
+      # Spread replicas over nodes and zones, so one failure never takes a whole service down.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "pb.selector" $ctx | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "pb.selector" $ctx | nindent 14 }}
+      terminationGracePeriodSeconds: {{ default 30 $c.terminationGracePeriodSeconds }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "pb.image" $ctx }}
+          imagePullPolicy: {{ $root.Values.global.image.pullPolicy }}
+          securityContext:
+            {{- toYaml (default $root.Values.global.containerSecurityContext $c.containerSecurityContext) | nindent 12 }}
+          ports:
+            {{- include "pb.ports" $ctx | nindent 12 }}
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: {{ $name }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ $root.Values.global.otlpEndpoint | quote }}
+            - name: OTEL_METRICS_EXPORTER
+              value: otlp
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: {{ printf "service.namespace=polyglot-bank,deployment.environment.name=%s" $root.Release.Namespace | quote }}
+            - name: SERVICE_VERSION
+              value: {{ default $root.Chart.AppVersion $root.Values.global.image.tag | quote }}
+            {{- if $c.jvm }}
+            - name: JAVA_TOOL_OPTIONS
+              value: {{ $root.Values.jvmOptions | quote }}
+            {{- end }}
+            {{- range $key, $value := $c.env }}
+            - name: {{ $key }}
+              value: {{ tpl (toString $value) $root | quote }}
+            {{- end }}
+            {{- range $key, $secretKey := $c.secretEnv }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $name }}
+                  key: {{ $secretKey }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: {{ $c.probes.liveness }}, port: http }
+            periodSeconds: 5
+            failureThreshold: {{ ternary 36 12 (default false $c.jvm) }}
+          livenessProbe:
+            httpGet: { path: {{ $c.probes.liveness }}, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: {{ $c.probes.readiness }}, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            {{- range $i, $path := (default (list "/tmp") $c.writablePaths) }}
+            - name: writable-{{ $i }}
+              mountPath: {{ $path }}
+            {{- end }}
+      volumes:
+        {{- range $i, $path := (default (list "/tmp") $c.writablePaths) }}
+        - name: writable-{{ $i }}
+          emptyDir: { sizeLimit: 64Mi }
+        {{- end }}
+{{- end }}
+{{- end }}
