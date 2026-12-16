@@ -1,0 +1,87 @@
+// The customer journey under load: transfers and the reads around them, through the gateway.
+//
+// Thresholds are the SLOs (docs/slos.md), so a run passes only when the system would have kept
+// its objectives at this load:
+//   - transfers accepted or refused within 1 s (p99), reads within 500 ms (p99)
+//   - fewer than 0.1% of requests fail
+//
+//   set -a; . .env; set +a; k6 run tests/perf/transfers.js        # PROFILE=ci by default
+import http from 'k6/http'
+import { check } from 'k6'
+import { Counter } from 'k6/metrics'
+import { GATEWAY } from './lib/config.js'
+import { createUser } from './lib/keycloak.js'
+import { onboard, sendTransfer } from './lib/bank.js'
+import { signIn, withSession } from './lib/session.js'
+import { byProfile } from './lib/profile.js'
+import { between, pick } from './lib/util.js'
+
+// The gateway allows a customer 120 requests a minute; at most one request a second per customer
+// keeps the test inside that limit, as real traffic would be.
+const TRANSFER_RATE = byProfile({ smoke: 1, ci: 10, full: 50 })
+const READ_RATE = byProfile({ smoke: 2, ci: 30, full: 150 })
+const CUSTOMERS = byProfile({ smoke: 3, ci: 40, full: 200 })
+const DURATION = byProfile({ smoke: '20s', ci: '3m', full: '15m' })
+
+const outcomes = new Counter('transfer_outcomes')
+
+export const options = {
+  setupTimeout: '20m',
+  scenarios: {
+    transfers: {
+      executor: 'constant-arrival-rate',
+      exec: 'transfer',
+      rate: TRANSFER_RATE,
+      timeUnit: '1s',
+      duration: DURATION,
+      preAllocatedVUs: TRANSFER_RATE * 2,
+      maxVUs: TRANSFER_RATE * 10,
+    },
+    reads: {
+      executor: 'constant-arrival-rate',
+      exec: 'read',
+      rate: READ_RATE,
+      timeUnit: '1s',
+      duration: DURATION,
+      preAllocatedVUs: READ_RATE,
+      maxVUs: READ_RATE * 5,
+    },
+  },
+  thresholds: {
+    'http_req_duration{name:POST /v1/transfers}': ['p(99)<1000', 'p(95)<500'],
+    'http_req_duration{scenario:reads}': ['p(99)<500', 'p(95)<250'],
+    'http_req_failed{scenario:transfers}': ['rate<0.001'],
+    'http_req_failed{scenario:reads}': ['rate<0.001'],
+    checks: ['rate>0.999'],
+    dropped_iterations: ['count==0'],
+  },
+}
+
+export function setup() {
+  const customers = []
+  for (let i = 0; i < CUSTOMERS; i++) {
+    const session = signIn(createUser('perf'))
+    customers.push({ session, account: onboard(session) })
+  }
+  return { customers }
+}
+
+export function transfer({ customers }) {
+  const customer = pick(customers)
+  const res = sendTransfer(customer.session, customer.account, `${between(1, 5)}.${between(10, 99)}`)
+  if (res.status === 202) outcomes.add(1, { status: res.json('status') })
+}
+
+const READS = [
+  ['/v1/me', 'GET /v1/me'],
+  ['/v1/accounts', 'GET /v1/accounts'],
+  ['/v1/transfers?limit=20', 'GET /v1/transfers'],
+  ['/v1/transactions?limit=20', 'GET /v1/transactions'],
+]
+
+export function read({ customers }) {
+  const customer = pick(customers)
+  const [path, name] = pick(READS)
+  const res = http.get(`${GATEWAY}${path}`, withSession(customer.session, name))
+  check(res, { 'read answered': (r) => r.status === 200 })
+}

@@ -33,3 +33,7 @@ __pycache__/
 # Playwright
 playwright-report/
 test-results/
+
+# k6 summaries (scripts/k6.sh)
+tests/perf/results/
+k6-chaos.log

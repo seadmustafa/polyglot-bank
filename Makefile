@@ -2,7 +2,7 @@
 COMPOSE := docker compose --env-file .env -f platform/compose/compose.yaml
 
 .DEFAULT_GOAL := help
-.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e chaos reconcile replay-dlq train-fraud-model lint-contracts scan
+.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e chaos perf perf-fraud perf-sessions check-slos check-traces reconcile replay-dlq train-fraud-model lint-contracts scan
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -62,6 +62,24 @@ e2e: ## Run the Playwright journeys against a running stack (make up-all first)
 chaos: ## Stop the ledger and Kafka during transfers and check nothing is lost (make up-all first)
 	cd tests/e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium && \
 	  set -a && . ../../.env && set +a && CHAOS=1 COMPOSE="$(COMPOSE) --profile apps" pnpm exec playwright test tests/chaos.spec.ts
+
+perf: ## Load test at the SLOs, then check the SLOs and traces (make up-all; PROFILE=smoke|ci|full)
+	./scripts/k6.sh fraud.js
+	./scripts/k6.sh transfers.js
+	./scripts/k6.sh sessions.js
+	$(MAKE) check-slos check-traces
+
+perf-fraud: ## Load fraud-service's ScoreTransfer over gRPC alone (PROFILE=smoke|ci|full)
+	./scripts/k6.sh fraud.js
+
+perf-sessions: ## Hold many signed-in sessions at the gateway (PROFILE=full is 10,000)
+	./scripts/k6.sh sessions.js
+
+check-slos: ## Check that every SLO kept its error budget over the last 30 minutes
+	./scripts/check-slos.sh
+
+check-traces: ## Check that one transfer is one trace across every service
+	./scripts/check-traces.sh
 
 train-fraud-model: ## Retrain the fraud model on synthetic data, gate it and write it to fraud-service
 	cd ml/fraud-model && uv run fraud-model train && uv run fraud-model check
