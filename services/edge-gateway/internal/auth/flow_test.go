@@ -36,6 +36,31 @@ type harness struct {
 	handler  http.Handler
 	up       *upstream
 	cookies  map[string]*http.Cookie
+	// what a second gateway replica shares with the first
+	store   *session.Store
+	limiter ratelimit.Limiter
+	client  *oidc.Client
+	upURL   *url.URL
+}
+
+// replica builds another gateway in front of the same session store, as a second pod would be.
+// wrap, if not nil, wraps the OIDC client the replica uses.
+func (h *harness) replica(authLimit int, wrap func(auth.Provider) auth.Provider) http.Handler {
+	var provider auth.Provider = h.client
+	if wrap != nil {
+		provider = wrap(provider)
+	}
+	return gateway(h.store, provider, h.limiter, h.upURL, authLimit)
+}
+
+func gateway(store *session.Store, provider auth.Provider, limiter ratelimit.Limiter, upURL *url.URL, authLimit int) http.Handler {
+	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	h := auth.New(store, provider, limiter, auth.Options{AppBaseURL: appBase, IdleTTL: time.Hour, AuthLimitPerMin: authLimit, SessionLimitPerMin: 1000}, log)
+	api := proxy.New(proxy.Options{Routes: []proxy.Route{{Prefix: "/v1/accounts", Upstream: upURL}}, LimitPerMin: 100}, limiter, log)
+	return httpserver.New(httpserver.Info{}, log, httpserver.Options{Routes: func(mux *http.ServeMux) {
+		h.Register(mux)
+		mux.Handle("/v1/", h.RequireSession(api.Handler()))
+	}}).Handler()
 }
 
 func newHarness(t *testing.T, authLimit int) *harness {
@@ -54,7 +79,6 @@ func newHarness(t *testing.T, authLimit int) *harness {
 	t.Cleanup(upSrv.Close)
 	upURL, _ := url.Parse(upSrv.URL)
 
-	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	store, err := session.NewStore(session.NewMemoryKV(), strings.Repeat("k", 32))
 	if err != nil {
 		t.Fatal(err)
@@ -65,13 +89,8 @@ func newHarness(t *testing.T, authLimit int) *harness {
 			JWKSURL: p.Issuer + "/certs", EndSession: p.Issuer + "/logout"},
 		ClientID: p.ClientID, ClientSecret: "client-secret", RedirectURL: appBase + "/auth/callback", APIAudience: p.Audience,
 	}, nil)
-	h := auth.New(store, client, limiter, auth.Options{AppBaseURL: appBase, IdleTTL: time.Hour, AuthLimitPerMin: authLimit, SessionLimitPerMin: 1000}, log)
-	api := proxy.New(proxy.Options{Routes: []proxy.Route{{Prefix: "/v1/accounts", Upstream: upURL}}, LimitPerMin: 100}, limiter, log)
-	srv := httpserver.New(httpserver.Info{}, log, httpserver.Options{Routes: func(mux *http.ServeMux) {
-		h.Register(mux)
-		mux.Handle("/v1/", h.RequireSession(api.Handler()))
-	}})
-	return &harness{t: t, provider: p, handler: srv.Handler(), up: up, cookies: map[string]*http.Cookie{}}
+	return &harness{t: t, provider: p, handler: gateway(store, client, limiter, upURL, authLimit), up: up,
+		cookies: map[string]*http.Cookie{}, store: store, limiter: limiter, client: client, upURL: upURL}
 }
 
 func (h *harness) do(method, target string, body io.Reader, headers map[string]string) *http.Response {

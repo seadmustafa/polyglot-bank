@@ -101,7 +101,12 @@ test('the session cookie is host-only, HttpOnly, Secure and SameSite=Strict, and
   const body = await (await alice.request.get('/auth/session')).text()
   expect(body).not.toMatch(/access_token|refresh_token|id_token/)
   expect(body).not.toMatch(JWT)
-  for (const cookie of cookies) expect(cookie.value).not.toMatch(JWT)
+  // Every cookie the browser sends to the bank. The identity provider's own sign-in cookies
+  // (Keycloak's, under /realms/) hold its tokens by design and never reach the gateway.
+  const app = test.info().project.use.baseURL ?? 'http://localhost:5173'
+  const sentToBank = await aliceContext.cookies([app, new URL('/v1/me', app).href, new URL('/auth/session', app).href])
+  expect(sentToBank.map((c) => c.name)).toContain('__Host-pb_session')
+  for (const cookie of sentToBank) expect(cookie.value, cookie.name).not.toMatch(JWT)
 })
 
 test('writes without the CSRF token, or with a wrong one, are refused', async () => {

@@ -69,19 +69,20 @@ export function setup() {
 export function transfer({ customers }) {
   const customer = pick(customers)
   const res = sendTransfer(customer.session, customer.account, `${between(1, 5)}.${between(10, 99)}`)
-  if (res.status === 202) outcomes.add(1, { status: res.json('status') })
+  if (res.status === 202) outcomes.add(1, { state: String(res.json('state')) })
 }
 
+// The screens a customer reloads most. History is per account, as the contract requires.
 const READS = [
-  ['/v1/me', 'GET /v1/me'],
-  ['/v1/accounts', 'GET /v1/accounts'],
-  ['/v1/transfers?limit=20', 'GET /v1/transfers'],
-  ['/v1/transactions?limit=20', 'GET /v1/transactions'],
+  [() => '/v1/me', 'GET /v1/me'],
+  [() => '/v1/accounts', 'GET /v1/accounts'],
+  [() => '/v1/transfers?limit=20', 'GET /v1/transfers'],
+  [(account) => `/v1/transactions?accountId=${account.source}&limit=20`, 'GET /v1/transactions'],
 ]
 
 export function read({ customers }) {
   const customer = pick(customers)
   const [path, name] = pick(READS)
-  const res = http.get(`${GATEWAY}${path}`, withSession(customer.session, name))
+  const res = http.get(`${GATEWAY}${path(customer.account)}`, withSession(customer.session, name))
   check(res, { 'read answered': (r) => r.status === 200 })
 }
