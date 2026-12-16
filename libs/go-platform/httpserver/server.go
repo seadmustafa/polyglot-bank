@@ -181,16 +181,22 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		attrs := []slog.Attr{
 			slog.String("method", r.Method),
-			slog.String("path", r.URL.Path),
+			slog.String("path", logSafe(r.URL.Path)),
 			slog.Int("status", rec.status),
 			slog.Duration("duration", time.Since(start)),
-			slog.String("request_id", r.Header.Get(RequestIDHeader)),
+			slog.String("request_id", logSafe(r.Header.Get(RequestIDHeader))),
 		}
 		if traceID, spanID := telemetry.TraceIDs(r.Context()); traceID != "" {
 			attrs = append(attrs, slog.String("trace_id", traceID), slog.String("span_id", spanID))
 		}
 		s.logger.LogAttrs(r.Context(), slog.LevelInfo, "http_request", attrs...)
 	})
+}
+
+// logSafe drops line breaks from a client-supplied value before it is logged, so no request can
+// forge a log line whatever handler formats the record.
+func logSafe(value string) string {
+	return strings.NewReplacer("\n", "", "\r", "").Replace(value)
 }
 
 func newRequestID() string {

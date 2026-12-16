@@ -51,7 +51,7 @@ export default function () {
     connected = true
   }
   // One in ten calls repeats a recent transfer id: payment-service retrying after a timeout.
-  const retry = recent.length > 0 && Math.random() < 0.1
+  const retry = recent.length > 0 && between(1, 10) === 1
   const transferId = retry ? pick(recent) : uuid()
   const request = {
     transfer_id: transferId,
