@@ -273,6 +273,9 @@ services:
       VALKEY_PASSWORD: ${VALKEY_PASSWORD}
       SESSION_SECRET: ${SESSION_SECRET:?run make env}
       TRUST_PROXY_HEADERS: "true"
+      # Requests a customer may make in a minute. The DAST scan raises it so ZAP's attacks are
+      # answered rather than rate limited (scripts/dast.sh).
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
       UPSTREAM_CUSTOMER: http://customer-service:8081
       UPSTREAM_LEDGER: http://ledger-service:8083
       UPSTREAM_PAYMENT: http://payment-service:8082

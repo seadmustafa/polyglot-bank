@@ -2,7 +2,7 @@
 COMPOSE := docker compose --env-file .env -f platform/compose/compose.yaml
 
 .DEFAULT_GOAL := help
-.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e chaos perf perf-fraud perf-sessions check-slos check-traces reconcile replay-dlq train-fraud-model lint-contracts scan
+.PHONY: help env up up-all down clean init test test-go test-rust test-python test-web test-jvm e2e chaos perf perf-fraud perf-sessions check-slos check-traces dast reconcile replay-dlq train-fraud-model lint-contracts scan
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -74,6 +74,9 @@ perf-fraud: ## Load fraud-service's ScoreTransfer over gRPC alone (PROFILE=smoke
 
 perf-sessions: ## Hold many signed-in sessions at the gateway (PROFILE=full is 10,000)
 	./scripts/k6.sh sessions.js
+
+dast: ## OWASP ZAP baseline and API scan as a signed-in customer (make up-all; see docs/security/dast.md)
+	./scripts/dast.sh
 
 check-slos: ## Check that every SLO kept its error budget over the last 30 minutes
 	./scripts/check-slos.sh

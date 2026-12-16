@@ -37,3 +37,6 @@ test-results/
 # k6 summaries (scripts/k6.sh)
 tests/perf/results/
 k6-chaos.log
+
+# DAST reports (scripts/dast.sh)
+dast-reports/
