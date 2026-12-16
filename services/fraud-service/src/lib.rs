@@ -1,7 +1,11 @@
 //! Fraud service: scores every transfer before money is reserved.
 //!
 //! Health and build information use HTTP; transfer decisions use the gRPC contract.
-//! The deterministic rules scorer remains in place until the ONNX hand-off.
+//! Each transfer gets the higher of two scores: the deterministic rules and the ONNX model
+//! trained in `ml/fraud-model` (ADR 0012).
+
+pub mod features;
+pub mod model;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,12 +18,26 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router, middleware};
 use serde::Serialize;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use tonic::{Request, Response as GrpcResponse, Status as GrpcStatus};
+
+use crate::features::{History, TransferFacts, features};
+use crate::model::FraudModel;
 
 #[allow(clippy::all, clippy::pedantic)]
 pub mod fraud {
     tonic::include_proto!("polyglotbank.fraud.v1");
 }
+
+/// Scores at or above this are held for an analyst.
+pub const REVIEW_THRESHOLD: f64 = 0.4;
+/// Scores at or above this stop the transfer.
+pub const DECLINE_THRESHOLD: f64 = 0.8;
+/// Version of the rule set in [`rules`].
+pub const RULES_VERSION: &str = "1";
+/// Reported when the model could not score a transfer and the rules decided alone.
+pub const RULES_ONLY: &str = "rules-only-1";
 
 /// Build metadata returned by `/info`.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -28,21 +46,38 @@ pub struct Info {
     pub version: String,
 }
 
-/// Shared state: build info plus a readiness flag flipped during start-up and shutdown.
+#[derive(Debug, Serialize)]
+struct InfoResponse {
+    service: String,
+    version: String,
+    model_version: String,
+    rules_version: &'static str,
+}
+
+#[derive(Debug, Default)]
+struct Memory {
+    decisions: HashMap<String, fraud::ScoreTransferResponse>,
+    history: History,
+}
+
+/// Shared state: build info, the model, and a readiness flag flipped during start-up and
+/// shutdown.
 #[derive(Clone, Debug)]
 pub struct AppState {
     info: Info,
     ready: Arc<AtomicBool>,
-    decisions: Arc<Mutex<HashMap<String, fraud::ScoreTransferResponse>>>,
+    model: FraudModel,
+    memory: Arc<Mutex<Memory>>,
 }
 
 impl AppState {
     #[must_use]
-    pub fn new(info: Info) -> Self {
+    pub fn new(info: Info, model: FraudModel) -> Self {
         Self {
             info,
             ready: Arc::new(AtomicBool::new(false)),
-            decisions: Arc::new(Mutex::new(HashMap::new())),
+            model,
+            memory: Arc::new(Mutex::new(Memory::default())),
         }
     }
 
@@ -58,13 +93,15 @@ impl AppState {
 
 #[derive(Clone)]
 pub struct FraudGrpcService {
-    decisions: Arc<Mutex<HashMap<String, fraud::ScoreTransferResponse>>>,
+    model: FraudModel,
+    memory: Arc<Mutex<Memory>>,
 }
 
 impl From<&AppState> for FraudGrpcService {
     fn from(state: &AppState) -> Self {
         Self {
-            decisions: Arc::clone(&state.decisions),
+            model: state.model.clone(),
+            memory: Arc::clone(&state.memory),
         }
     }
 }
@@ -76,21 +113,52 @@ impl fraud::fraud_service_server::FraudService for FraudGrpcService {
         request: Request<fraud::ScoreTransferRequest>,
     ) -> Result<GrpcResponse<fraud::ScoreTransferResponse>, GrpcStatus> {
         let input = request.into_inner();
-        validate_request(&input)?;
-        let mut decisions = self
-            .decisions
+        let amount = validate_request(&input)?;
+        let mut memory = self
+            .memory
             .lock()
             .map_err(|_| GrpcStatus::internal("scoring cache is unavailable"))?;
-        if let Some(decision) = decisions.get(&input.transfer_id) {
+        if let Some(decision) = memory.decisions.get(&input.transfer_id) {
             return Ok(GrpcResponse::new(decision.clone()));
         }
-        let decision = score(&input)?;
-        decisions.insert(input.transfer_id, decision.clone());
+        let submitted_at = submitted_at(&input.submitted_at);
+        let currency = input
+            .amount
+            .as_ref()
+            .map(|money| money.currency.clone())
+            .unwrap_or_default();
+        let facts = memory.history.facts(
+            &input.customer_id,
+            &input.destination_iban,
+            amount,
+            &currency,
+            submitted_at,
+        );
+        let decision = score(&input, amount, &facts, Some(&self.model));
+        memory.history.record(
+            &input.customer_id,
+            &input.destination_iban,
+            amount,
+            &currency,
+            submitted_at,
+            decision.decision == fraud::Decision::Approve as i32,
+        );
+        memory
+            .decisions
+            .insert(input.transfer_id.clone(), decision.clone());
         Ok(GrpcResponse::new(decision))
     }
 }
 
-fn validate_request(input: &fraud::ScoreTransferRequest) -> Result<(), GrpcStatus> {
+fn submitted_at(value: &str) -> OffsetDateTime {
+    OffsetDateTime::parse(value, &Rfc3339).unwrap_or_else(|error| {
+        tracing::warn!(%error, "submitted_at is not RFC 3339; scoring with the time of receipt");
+        OffsetDateTime::now_utc()
+    })
+}
+
+/// Checks the request and returns the amount as a number.
+fn validate_request(input: &fraud::ScoreTransferRequest) -> Result<f64, GrpcStatus> {
     if uuid::Uuid::parse_str(&input.transfer_id).is_err()
         || uuid::Uuid::parse_str(&input.customer_id).is_err()
         || uuid::Uuid::parse_str(&input.source_account_id).is_err()
@@ -113,17 +181,12 @@ fn validate_request(input: &fraud::ScoreTransferRequest) -> Result<(), GrpcStatu
     if !value.is_finite() || value <= 0.0 {
         return Err(GrpcStatus::invalid_argument("amount must be positive"));
     }
-    Ok(())
+    Ok(value)
 }
 
-fn score(input: &fraud::ScoreTransferRequest) -> Result<fraud::ScoreTransferResponse, GrpcStatus> {
-    let amount = input
-        .amount
-        .as_ref()
-        .ok_or_else(|| GrpcStatus::invalid_argument("amount is required"))?
-        .amount
-        .parse::<f64>()
-        .map_err(|_| GrpcStatus::invalid_argument("amount must be a decimal"))?;
+/// The deterministic rules: amount bands and a missing device fingerprint.
+#[must_use]
+pub fn rules(amount: f64, device_hash: &str) -> (f64, Vec<String>) {
     let mut score: f64 = 0.02;
     let mut reasons = Vec::new();
     if amount >= 100_000.0 {
@@ -133,25 +196,66 @@ fn score(input: &fraud::ScoreTransferRequest) -> Result<fraud::ScoreTransferResp
         score += 0.45;
         reasons.push("HIGH_AMOUNT".to_owned());
     }
-    if input.device_hash.is_empty() {
+    if device_hash.is_empty() {
         score += 0.2;
         reasons.push("MISSING_DEVICE_HASH".to_owned());
     }
-    let decision = if score >= 0.8 {
+    (score, reasons)
+}
+
+/// Reasons an analyst can read when the model drove the score.
+fn model_reasons(facts: &TransferFacts) -> Vec<String> {
+    let mut reasons = vec!["MODEL_HIGH_RISK".to_owned()];
+    if facts.transfers_last_hour >= 3 {
+        reasons.push("VELOCITY_1H".to_owned());
+    }
+    let well_above_usual = facts
+        .typical_amount
+        .is_some_and(|typical| facts.amount >= 3.0 * typical);
+    if facts.new_payee && (well_above_usual || facts.amount >= 5_000.0) {
+        reasons.push("NEW_PAYEE_HIGH_AMOUNT".to_owned());
+    }
+    reasons
+}
+
+/// Combines the rules and the model: the higher score decides.
+fn score(
+    input: &fraud::ScoreTransferRequest,
+    amount: f64,
+    facts: &TransferFacts,
+    model: Option<&FraudModel>,
+) -> fraud::ScoreTransferResponse {
+    let (rules_score, mut reasons) = rules(amount, &input.device_hash);
+    let mut score = rules_score;
+    let mut model_version = RULES_ONLY.to_owned();
+    if let Some(model) = model {
+        match model.probability(&features(facts)) {
+            Ok(probability) => {
+                model.version().clone_into(&mut model_version);
+                if probability >= REVIEW_THRESHOLD {
+                    reasons.extend(model_reasons(facts));
+                }
+                score = score.max(probability);
+            }
+            Err(error) => tracing::warn!(%error, "model unavailable; the rules decide alone"),
+        }
+    }
+    let score = score.min(1.0);
+    let decision = if score >= DECLINE_THRESHOLD {
         fraud::Decision::Decline
-    } else if score >= 0.4 {
+    } else if score >= REVIEW_THRESHOLD {
         fraud::Decision::Review
     } else {
         fraud::Decision::Approve
     };
-    Ok(fraud::ScoreTransferResponse {
+    fraud::ScoreTransferResponse {
         transfer_id: input.transfer_id.clone(),
         decision: decision as i32,
         score,
         reason_codes: reasons,
-        model_version: "rules-only-1".to_owned(),
-        rules_version: "1".to_owned(),
-    })
+        model_version,
+        rules_version: RULES_VERSION.to_owned(),
+    }
 }
 
 #[derive(Serialize)]
@@ -185,8 +289,13 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Status>) {
     }
 }
 
-async fn info(State(state): State<AppState>) -> Json<Info> {
-    Json(state.info.clone())
+async fn info(State(state): State<AppState>) -> Json<InfoResponse> {
+    Json(InfoResponse {
+        service: state.info.service.clone(),
+        version: state.info.version.clone(),
+        model_version: state.model.version().to_owned(),
+        rules_version: RULES_VERSION,
+    })
 }
 
 async fn not_found() -> Response {
@@ -228,10 +337,51 @@ mod tests {
     use tower::ServiceExt;
 
     fn state() -> AppState {
-        AppState::new(Info {
-            service: "fraud-service".into(),
-            version: "test".into(),
-        })
+        let model = match FraudModel::embedded() {
+            Ok(model) => model,
+            Err(error) => panic!("the embedded model must load: {error}"),
+        };
+        AppState::new(
+            Info {
+                service: "fraud-service".into(),
+                version: "test".into(),
+            },
+            model,
+        )
+    }
+
+    const CUSTOMER: &str = "22222222-2222-4222-8222-222222222222";
+
+    fn request(
+        transfer: u32,
+        amount: &str,
+        iban: &str,
+        submitted_at: &str,
+    ) -> fraud::ScoreTransferRequest {
+        fraud::ScoreTransferRequest {
+            transfer_id: format!("11111111-1111-4111-8111-{transfer:012}"),
+            customer_id: CUSTOMER.into(),
+            source_account_id: "33333333-3333-4333-8333-333333333333".into(),
+            destination_iban: iban.into(),
+            amount: Some(fraud::Money {
+                amount: amount.into(),
+                currency: "TRY".into(),
+            }),
+            submitted_at: submitted_at.into(),
+            device_hash: String::new(),
+        }
+    }
+
+    async fn decide(
+        service: &FraudGrpcService,
+        input: fraud::ScoreTransferRequest,
+    ) -> Result<fraud::ScoreTransferResponse, GrpcStatus> {
+        fraud::fraud_service_server::FraudService::score_transfer(
+            service,
+            tonic::Request::new(input),
+        )
+        .await
+        .map(tonic::Response::into_inner)
     }
 
     async fn call(app: Router, path: &str) -> Response {
@@ -274,6 +424,8 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
         assert_eq!(json["service"], "fraud-service");
         assert_eq!(json["version"], "test");
+        assert_eq!(json["model_version"], "fraud-v1");
+        assert_eq!(json["rules_version"], "1");
     }
 
     #[tokio::test]
@@ -346,6 +498,146 @@ mod tests {
                 fraud::Decision::Decline as i32
             ),
             Err(error) => panic!("valid scoring request unexpectedly failed: {error}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_everyday_first_transfer_is_approved_by_rules_and_model() {
+        let service = FraudGrpcService::from(&state());
+        let night = "2026-12-16T01:30:00Z";
+        match decide(&service, request(1, "20.0000", "TR01", night)).await {
+            Ok(decision) => {
+                assert_eq!(decision.decision, fraud::Decision::Approve as i32);
+                assert_eq!(decision.model_version, "fraud-v1");
+                assert_eq!(decision.rules_version, "1");
+                assert_eq!(decision.reason_codes, vec!["MISSING_DEVICE_HASH"]);
+                assert!((decision.score - 0.22).abs() < 1e-9);
+            }
+            Err(error) => panic!("valid scoring request unexpectedly failed: {error}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_burst_to_new_payees_far_above_usual_is_declined_by_the_model() {
+        let service = FraudGrpcService::from(&state());
+        for (n, minute) in (0..3).zip(["00", "05", "10"]) {
+            let at = format!("2026-12-16T02:{minute}:00Z");
+            let small = decide(&service, request(n, "250.0000", &format!("TR0{n}"), &at)).await;
+            assert!(small.is_ok_and(|d| d.decision == fraud::Decision::Approve as i32));
+        }
+        let burst = decide(
+            &service,
+            request(9, "9000.0000", "TR99", "2026-12-16T02:20:00Z"),
+        )
+        .await;
+        match burst {
+            Ok(decision) => {
+                assert_eq!(decision.decision, fraud::Decision::Decline as i32);
+                assert!(decision.score >= DECLINE_THRESHOLD);
+                for reason in ["MODEL_HIGH_RISK", "VELOCITY_1H", "NEW_PAYEE_HIGH_AMOUNT"] {
+                    assert!(
+                        decision.reason_codes.iter().any(|r| r == reason),
+                        "{reason}"
+                    );
+                }
+            }
+            Err(error) => panic!("valid scoring request unexpectedly failed: {error}"),
+        }
+    }
+
+    #[test]
+    fn without_the_model_the_rules_decide_alone() {
+        let input = request(1, "15000.0000", "TR01", "2026-12-16T10:00:00Z");
+        let facts = History::default().facts(
+            CUSTOMER,
+            "TR01",
+            15_000.0,
+            "TRY",
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let decision = score(&input, 15_000.0, &facts, None);
+        assert_eq!(decision.model_version, RULES_ONLY);
+        assert_eq!(decision.decision, fraud::Decision::Review as i32);
+        assert_eq!(
+            decision.reason_codes,
+            vec!["HIGH_AMOUNT", "MISSING_DEVICE_HASH"]
+        );
+    }
+
+    #[test]
+    fn model_reasons_name_what_stood_out() {
+        let facts = TransferFacts {
+            amount: 100.0,
+            currency: "TRY".into(),
+            utc_hour: 3.0,
+            new_payee: true,
+            transfers_last_hour: 0,
+            typical_amount: Some(90.0),
+        };
+        assert_eq!(model_reasons(&facts), vec!["MODEL_HIGH_RISK"]);
+        let large = TransferFacts {
+            amount: 6_000.0,
+            typical_amount: None,
+            ..facts
+        };
+        assert_eq!(
+            model_reasons(&large),
+            vec!["MODEL_HIGH_RISK", "NEW_PAYEE_HIGH_AMOUNT"]
+        );
+    }
+
+    #[test]
+    fn an_unreadable_submission_time_falls_back_to_now() {
+        let before = OffsetDateTime::now_utc();
+        assert!(submitted_at("yesterday") >= before);
+        assert_eq!(
+            submitted_at("2026-12-16T10:00:00+03:00"),
+            time::macros::datetime!(2026-12-16 07:00:00 UTC)
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_requests_are_rejected() {
+        let service = FraudGrpcService::from(&state());
+        let valid = || request(1, "10.0000", "TR01", "2026-12-16T10:00:00Z");
+        let cases = [
+            fraud::ScoreTransferRequest {
+                transfer_id: "nope".into(),
+                ..valid()
+            },
+            fraud::ScoreTransferRequest {
+                destination_iban: String::new(),
+                ..valid()
+            },
+            fraud::ScoreTransferRequest {
+                amount: None,
+                ..valid()
+            },
+            fraud::ScoreTransferRequest {
+                amount: Some(fraud::Money {
+                    amount: "10".into(),
+                    currency: "USD".into(),
+                }),
+                ..valid()
+            },
+            fraud::ScoreTransferRequest {
+                amount: Some(fraud::Money {
+                    amount: "ten".into(),
+                    currency: "TRY".into(),
+                }),
+                ..valid()
+            },
+            fraud::ScoreTransferRequest {
+                amount: Some(fraud::Money {
+                    amount: "-1".into(),
+                    currency: "TRY".into(),
+                }),
+                ..valid()
+            },
+        ];
+        for case in cases {
+            let error = decide(&service, case).await.err();
+            assert_eq!(error.map(|e| e.code()), Some(tonic::Code::InvalidArgument));
         }
     }
 }

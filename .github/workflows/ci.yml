@@ -138,6 +138,38 @@ jobs:
           path: services/insights-service/coverage.xml
           retention-days: 3
 
+  ml:
+    name: ML (fraud-model)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ml/fraud-model
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install
+        run: uv sync --locked
+      - name: Format
+        run: uv run ruff format --check .
+      - name: Lint
+        run: uv run ruff check .
+      - name: Types
+        run: uv run mypy
+      - name: Security scan (bandit)
+        run: uv run bandit -c pyproject.toml -r src
+      - name: Test with coverage
+        run: uv run pytest
+      - name: The committed model passes its checksum, quality gate and golden vectors
+        run: uv run fraud-model check
+      - name: Known vulnerabilities (pip-audit)
+        run: uv run pip-audit --skip-editable
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-ml
+          path: ml/fraud-model/coverage.xml
+          retention-days: 3
+
   web:
     name: TypeScript (web-app)
     runs-on: ubuntu-latest
@@ -364,7 +396,7 @@ jobs:
 
   sonar:
     name: SonarQube Cloud
-    needs: [go, rust, python, web, jvm]
+    needs: [go, rust, python, ml, web, jvm]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -394,6 +426,10 @@ jobs:
         with:
           name: coverage-python
           path: services/insights-service
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-ml
+          path: ml/fraud-model
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-web

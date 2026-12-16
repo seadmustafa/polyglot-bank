@@ -1,0 +1,689 @@
+{
+  "model_version": "fraud-v1",
+  "feature_version": "features-v1",
+  "feature_names": [
+    "log_amount",
+    "is_eur",
+    "hour_sin",
+    "hour_cos",
+    "new_payee",
+    "log_velocity_1h",
+    "amount_vs_typical"
+  ],
+  "input": "features",
+  "output": "fraud_probability",
+  "sha256": "6cef1cd9eca41e8fed964ee02233678a5c083a59a8a1405d61c26a78868d1395",
+  "thresholds": {
+    "review": 0.4,
+    "decline": 0.8
+  },
+  "training": {
+    "data": "synthetic",
+    "train_seed": 20261216,
+    "train_size": 200000,
+    "holdout_seed": 7,
+    "holdout_size": 50000
+  },
+  "metrics": {
+    "auc": 0.997049,
+    "recall_at_review": 0.875127,
+    "false_positive_rate_at_review": 0.001938,
+    "recall_at_decline": 0.752284,
+    "false_positive_rate_at_decline": 0.000388,
+    "holdout_size": 50000,
+    "holdout_fraud": 985
+  },
+  "golden": [
+    {
+      "name": "first small transfer at 00:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 0,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 9.733309980219929e-07
+    },
+    {
+      "name": "first small transfer at 01:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 1,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.258819043636322,
+        0.9659258127212524,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 8.388046239815594e-07
+    },
+    {
+      "name": "first small transfer at 02:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 2,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.5,
+        0.8660253882408142,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 6.606433657907473e-07
+    },
+    {
+      "name": "first small transfer at 03:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 3,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.7071067690849304,
+        0.7071067690849304,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 4.833352136301983e-07
+    },
+    {
+      "name": "first small transfer at 04:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 4,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.8660253882408142,
+        0.5,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 3.355458488840668e-07
+    },
+    {
+      "name": "first small transfer at 05:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 5,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.9659258127212524,
+        0.258819043636322,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 2.2661033938220498e-07
+    },
+    {
+      "name": "first small transfer at 06:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 6,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        1.0,
+        6.123234262925839e-17,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 1.529146231860068e-07
+    },
+    {
+      "name": "first small transfer at 07:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 7,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.9659258127212524,
+        -0.258819043636322,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 1.0590144938760204e-07
+    },
+    {
+      "name": "first small transfer at 08:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 8,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.8660253882408142,
+        -0.5,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 7.718107752907599e-08
+    },
+    {
+      "name": "first small transfer at 09:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 9,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.7071067690849304,
+        -0.7071067690849304,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 6.048372114264566e-08
+    },
+    {
+      "name": "first small transfer at 10:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 10,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.5,
+        -0.8660253882408142,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 5.1820386204326496e-08
+    },
+    {
+      "name": "first small transfer at 11:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 11,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        0.258819043636322,
+        -0.9659258127212524,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 4.905376016495211e-08
+    },
+    {
+      "name": "first small transfer at 12:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 12,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        1.2246468525851679e-16,
+        -1.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 5.149652082536704e-08
+    },
+    {
+      "name": "first small transfer at 13:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 13,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.258819043636322,
+        -0.9659258127212524,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 5.975557826332079e-08
+    },
+    {
+      "name": "first small transfer at 14:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 14,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.5,
+        -0.8660253882408142,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 7.587023276300897e-08
+    },
+    {
+      "name": "first small transfer at 15:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 15,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.7071067690849304,
+        -0.7071067690849304,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 1.0370270331350184e-07
+    },
+    {
+      "name": "first small transfer at 16:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 16,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.8660253882408142,
+        -0.5,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 1.4937805303816276e-07
+    },
+    {
+      "name": "first small transfer at 17:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 17,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.9659258127212524,
+        -0.258819043636322,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 2.21186624571601e-07
+    },
+    {
+      "name": "first small transfer at 18:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 18,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -1.0,
+        -1.8369701465288538e-16,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 3.2778544323264214e-07
+    },
+    {
+      "name": "first small transfer at 19:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 19,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.9659258127212524,
+        0.258819043636322,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 4.733000764645112e-07
+    },
+    {
+      "name": "first small transfer at 20:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 20,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.8660253882408142,
+        0.5,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 6.494229864983936e-07
+    },
+    {
+      "name": "first small transfer at 21:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 21,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.7071067690849304,
+        0.7071067690849304,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 8.287049695354654e-07
+    },
+    {
+      "name": "first small transfer at 22:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 22,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.5,
+        0.8660253882408142,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 9.67247729022347e-07
+    },
+    {
+      "name": "first small transfer at 23:00 UTC",
+      "transfer": {
+        "amount": 20.0,
+        "currency": "TRY",
+        "utc_hour": 23,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        3.044522523880005,
+        0.0,
+        -0.258819043636322,
+        0.9659258127212524,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 1.0218002444162266e-06
+    },
+    {
+      "name": "rent to a known payee",
+      "transfer": {
+        "amount": 15000.0,
+        "currency": "TRY",
+        "utc_hour": 9.0,
+        "new_payee": false,
+        "transfers_last_hour": 0,
+        "typical_amount": 14000.0
+      },
+      "features": [
+        9.615872383117676,
+        0.0,
+        0.7071067690849304,
+        -0.7071067690849304,
+        0.0,
+        0.0,
+        0.06898810714483261
+      ],
+      "probability": 0.027968503534793854
+    },
+    {
+      "name": "small EUR transfer to a new payee",
+      "transfer": {
+        "amount": 25.0,
+        "currency": "EUR",
+        "utc_hour": 22.0,
+        "new_payee": true,
+        "transfers_last_hour": 1,
+        "typical_amount": 30.0
+      },
+      "features": [
+        3.25809645652771,
+        1.0,
+        -0.5,
+        0.8660253882408142,
+        1.0,
+        0.6931471824645996,
+        -0.17589066922664642
+      ],
+      "probability": 0.003326636739075184
+    },
+    {
+      "name": "account takeover burst",
+      "transfer": {
+        "amount": 40000.0,
+        "currency": "TRY",
+        "utc_hour": 2.5,
+        "new_payee": true,
+        "transfers_last_hour": 4,
+        "typical_amount": 300.0
+      },
+      "features": [
+        10.596659660339355,
+        0.0,
+        0.6087614297866821,
+        0.7933533191680908,
+        1.0,
+        1.6094379425048828,
+        4.889549255371094
+      ],
+      "probability": 1.0
+    },
+    {
+      "name": "large first transfer to a new payee at night",
+      "transfer": {
+        "amount": 9000.0,
+        "currency": "TRY",
+        "utc_hour": 1.0,
+        "new_payee": true,
+        "transfers_last_hour": 2,
+        "typical_amount": 150.0
+      },
+      "features": [
+        9.105091094970703,
+        0.0,
+        0.258819043636322,
+        0.9659258127212524,
+        1.0,
+        1.0986123085021973,
+        4.08781099319458
+      ],
+      "probability": 0.9999996423721313
+    },
+    {
+      "name": "larger payment to a known payee",
+      "transfer": {
+        "amount": 8000.0,
+        "currency": "TRY",
+        "utc_hour": 14.0,
+        "new_payee": false,
+        "transfers_last_hour": 0,
+        "typical_amount": 2000.0
+      },
+      "features": [
+        8.987321853637695,
+        0.0,
+        -0.5,
+        -0.8660253882408142,
+        0.0,
+        0.0,
+        1.385919451713562
+      ],
+      "probability": 0.17754054069519043
+    },
+    {
+      "name": "large first transfer in the evening",
+      "transfer": {
+        "amount": 6000.0,
+        "currency": "TRY",
+        "utc_hour": 22.0,
+        "new_payee": true,
+        "transfers_last_hour": 0,
+        "typical_amount": null
+      },
+      "features": [
+        8.699681282043457,
+        0.0,
+        -0.5,
+        0.8660253882408142,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.4343600869178772
+    },
+    {
+      "name": "evening transfer well above usual",
+      "transfer": {
+        "amount": 3000.0,
+        "currency": "TRY",
+        "utc_hour": 19.0,
+        "new_payee": true,
+        "transfers_last_hour": 1,
+        "typical_amount": 800.0
+      },
+      "features": [
+        8.00670051574707,
+        0.0,
+        -0.9659258127212524,
+        0.258819043636322,
+        1.0,
+        0.6931471824645996,
+        1.3208398818969727
+      ],
+      "probability": 0.9598431587219238
+    }
+  ]
+}

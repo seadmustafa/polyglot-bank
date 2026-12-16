@@ -2,7 +2,7 @@
 name = "fraud-service"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.91"
 license = "MIT"
 publish = false
 description = "Real-time fraud scoring for Polyglot Bank transfers"
@@ -12,11 +12,14 @@ axum = "0.8.9"
 prost = "0.14.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.0"
+time = { version = "0.3.55", features = ["parsing", "macros"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "net", "sync"] }
 tonic = { version = "0.14.2", features = ["transport"] }
 tonic-prost = "0.14.2"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
+tract-onnx = "0.23.11"
 uuid = "1.19.0"
 
 [build-dependencies]

@@ -31,7 +31,7 @@ updates:
     cooldown: { default-days: 7 } # let new releases age before adopting them
 
   - package-ecosystem: uv
-    directory: /services/insights-service
+    directories: [/services/insights-service, /ml/fraud-model]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
 

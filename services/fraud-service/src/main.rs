@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 
+use fraud_service::model::FraudModel;
 use fraud_service::{AppState, FraudGrpcService, Info, fraud, router};
 use tokio::net::TcpListener;
 use tonic::transport::Server;
@@ -21,11 +22,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "0.0.0.0:9090".to_owned())
         .parse()?;
 
-    let state = AppState::new(Info {
-        service: std::env::var("SERVICE_NAME").unwrap_or_else(|_| "fraud-service".to_owned()),
-        version: std::env::var("SERVICE_VERSION")
-            .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned()),
-    });
+    // The model is compiled in and checked against its metadata; a model that fails to load
+    // is a broken build, so the service refuses to start rather than run without it.
+    let model = FraudModel::embedded()?;
+    tracing::info!(model_version = model.version(), "fraud model loaded");
+    let state = AppState::new(
+        Info {
+            service: std::env::var("SERVICE_NAME").unwrap_or_else(|_| "fraud-service".to_owned()),
+            version: std::env::var("SERVICE_VERSION")
+                .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned()),
+        },
+        model,
+    );
 
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, %grpc_addr, "listening");
