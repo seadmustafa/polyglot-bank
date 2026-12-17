@@ -6,12 +6,16 @@
 # traffic at all (a gate that measured nothing must not pass).
 #
 #   scripts/check-slos.sh                    # last 30 minutes, every SLO
+#   PROFILE=full scripts/check-slos.sh       # last 2 hours: the full suite runs for about an hour
 #   SLO_WINDOW=1h scripts/check-slos.sh      # one of the recorded windows: 5m 30m 1h 2h 6h 1d 3d 30d
 #   SLOS="fraud-latency" scripts/check-slos.sh
 set -euo pipefail
 
 GRAFANA_URL="${GRAFANA_URL:-http://localhost:3000}"
-WINDOW="${SLO_WINDOW:-30m}"
+# The full profile runs fraud, transfers and sessions one after another for about 55 minutes, so a
+# 30 minute window would judge only the session run and miss every transfer.
+if [ "${PROFILE:-ci}" = full ]; then default_window=2h; else default_window=30m; fi
+WINDOW="${SLO_WINDOW:-$default_window}"
 SLOS="${SLOS:-api-availability api-latency transfer-latency fraud-latency}"
 PROM="$GRAFANA_URL/api/datasources/proxy/uid/prometheus/api/v1/query"
 

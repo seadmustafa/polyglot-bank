@@ -81,7 +81,7 @@ dast: ## OWASP ZAP baseline and API scan as a signed-in customer (make up-all; s
 helm-check: ## Lint the Helm chart and validate its manifests (needs helm and kubeconform)
 	./scripts/check-helm.sh
 
-check-slos: ## Check that every SLO kept its error budget over the last 30 minutes
+check-slos: ## Check that every SLO kept its error budget over the run (30 minutes; 2 hours with PROFILE=full)
 	./scripts/check-slos.sh
 
 check-traces: ## Check that one transfer is one trace across every service

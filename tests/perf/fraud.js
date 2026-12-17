@@ -18,8 +18,13 @@ client.load(['../../contracts/proto'], 'polyglotbank/fraud/v1/fraud.proto')
 
 const decisions = new Counter('fraud_decisions')
 
-// A fixed pool of customers so velocity and new-payee features see repeat behaviour.
-const CUSTOMERS = Array.from({ length: 2000 }, () => uuid())
+// A fixed pool of customers so velocity and new-payee features see repeat behaviour. k6 runs this
+// file once per VU, so the ids are derived from the index, not drawn at random: every VU then
+// shares the same 2,000 customers instead of bringing a pool of its own.
+const CUSTOMERS = Array.from(
+  { length: 2000 },
+  (_, i) => `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`,
+)
 const IBANS = Array.from({ length: 500 }, (_, i) => `TR${String(i).padStart(24, '0')}`)
 
 export const options = {

@@ -40,7 +40,7 @@ own as an early warning, and writes its summary to `tests/perf/results/`.
 
 ```bash
 make up-all
-make perf                       # all three, then check-slos and check-traces
+make perf                       # all three, then check-slos (2 hours with PROFILE=full) and check-traces
 PROFILE=smoke make perf-fraud   # one script, quickly
 SLO_WINDOW=2h make check-slos   # judge the last two hours
 ```

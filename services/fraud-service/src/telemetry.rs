@@ -1,8 +1,9 @@
 //! OpenTelemetry for the fraud service (ADR 0013).
 //!
 //! Logs stay JSON on stdout. When `OTEL_EXPORTER_OTLP_ENDPOINT` is set, spans and metrics also
-//! go to that collector over OTLP/HTTP; without it, or with `OTEL_SDK_DISABLED=true`, the
-//! service still reads the W3C `traceparent` it is sent so its logs carry the caller's trace.
+//! go to that collector over OTLP/HTTP; without it, or with `OTEL_SDK_DISABLED=true`, spans are
+//! still made but go nowhere, so the service keeps reading the W3C `traceparent` it is sent and
+//! its logs carry the caller's `trace_id` either way.
 
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use tonic::metadata::{KeyRef, MetadataMap};
+use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
@@ -61,13 +63,14 @@ pub fn resource(service: &str, version: &str) -> Resource {
 pub struct Telemetry {
     tracer_provider: Option<SdkTracerProvider>,
     meter_provider: Option<SdkMeterProvider>,
+    exporting: bool,
 }
 
 impl Telemetry {
     /// Whether spans and metrics are being exported.
     #[must_use]
     pub fn exporting(&self) -> bool {
-        self.tracer_provider.is_some()
+        self.exporting
     }
 
     /// Flushes and stops the exporters. Failures are logged, not returned: shutdown goes on.
@@ -85,6 +88,30 @@ impl Telemetry {
     }
 }
 
+/// The log and span layers every subscriber of this service has: JSON log lines written to
+/// `writer`, and spans made by `tracer_provider`. Both follow `RUST_LOG` (info by default), so
+/// library noise stays out of logs and traces alike.
+///
+/// The span layer is there even when nothing is exported: it gives each request span its ids,
+/// which the request span records as `trace_id` and `span_id` for the log lines inside it.
+pub fn subscriber<W>(
+    writer: W,
+    tracer_provider: &SdkTracerProvider,
+) -> impl tracing::Subscriber + Send + Sync + 'static
+where
+    W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+{
+    let level = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let logs = tracing_subscriber::fmt::layer()
+        .json()
+        .with_writer(writer)
+        .with_filter(level());
+    let spans = tracing_opentelemetry::layer()
+        .with_tracer(tracer_provider.tracer("fraud-service"))
+        .with_filter(level());
+    tracing_subscriber::registry().with(logs).with(spans)
+}
+
 /// Sets up JSON logs, the propagator and, when configured, OTLP export of spans and metrics.
 ///
 /// # Errors
@@ -93,14 +120,18 @@ impl Telemetry {
 /// endpoint that is not a URL, or when a global subscriber is already installed.
 pub fn init(service: &str, version: &str) -> Result<Telemetry, Box<dyn std::error::Error>> {
     install_propagator();
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let logs = tracing_subscriber::fmt::layer().json().with_filter(filter);
+    let resource = resource(service, version);
     if !enabled(|name| std::env::var(name).ok()) {
-        tracing_subscriber::registry().with(logs).try_init()?;
-        return Ok(Telemetry::default());
+        // Spans with no exporter: they cost a few ids per request and give the logs their trace.
+        let tracer_provider = SdkTracerProvider::builder().with_resource(resource).build();
+        subscriber(std::io::stdout, &tracer_provider).try_init()?;
+        return Ok(Telemetry {
+            tracer_provider: Some(tracer_provider),
+            meter_provider: None,
+            exporting: false,
+        });
     }
 
-    let resource = resource(service, version);
     let tracer_provider = SdkTracerProvider::builder()
         .with_batch_exporter(SpanExporter::builder().with_http().build()?)
         .with_resource(resource.clone())
@@ -115,18 +146,11 @@ pub fn init(service: &str, version: &str) -> Result<Telemetry, Box<dyn std::erro
         .build();
     global::set_tracer_provider(tracer_provider.clone());
     global::set_meter_provider(meter_provider.clone());
-
-    // Spans follow the service's own level (info by default) so library noise stays out.
-    let spans = tracing_opentelemetry::layer()
-        .with_tracer(tracer_provider.tracer("fraud-service"))
-        .with_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")));
-    tracing_subscriber::registry()
-        .with(logs)
-        .with(spans)
-        .try_init()?;
+    subscriber(std::io::stdout, &tracer_provider).try_init()?;
     Ok(Telemetry {
         tracer_provider: Some(tracer_provider),
         meter_provider: Some(meter_provider),
+        exporting: true,
     })
 }
 

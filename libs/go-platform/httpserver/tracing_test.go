@@ -6,9 +6,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"testing"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -141,5 +145,73 @@ func TestPublicEndpointsStartANewTrace(t *testing.T) {
 	}
 	if links := spans[0].Links(); len(links) != 1 || links[0].SpanContext.TraceID().String() != "4bf92f3577b34da6a3ce929d0e0e4736" {
 		t.Fatalf("links = %v, want one link to the caller's trace", links)
+	}
+}
+
+func TestPublicEndpointsDropTheClientsBaggage(t *testing.T) {
+	recordSpans(t)
+	var seen baggage.Baggage
+	s := New(Info{Service: "edge", Version: "test"}, slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)), Options{
+		PublicEndpoint: true,
+		Routes: func(mux *http.ServeMux) {
+			mux.HandleFunc("GET /v1/x", func(w http.ResponseWriter, r *http.Request) {
+				seen = baggage.FromContext(r.Context())
+				w.WriteHeader(http.StatusOK)
+			})
+		},
+	})
+	req := httptest.NewRequest(http.MethodGet, "/v1/x", nil)
+	req.Header.Set("baggage", "user=mallory")
+	s.Handler().ServeHTTP(httptest.NewRecorder(), req)
+
+	if seen.Len() != 0 {
+		t.Fatalf("the handler saw the client's baggage: %q", seen.String())
+	}
+}
+
+// The whole hop the gateway makes: a public server whose route calls a service through an
+// instrumented transport. The service must not receive the browser's baggage.
+func TestClientBaggageDoesNotReachServicesBehindAPublicEndpoint(t *testing.T) {
+	recordSpans(t)
+	var got http.Header
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer service.Close()
+	target, err := url.Parse(service.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := &httputil.ReverseProxy{
+		Rewrite:   func(pr *httputil.ProxyRequest) { pr.SetURL(target) },
+		Transport: otelhttp.NewTransport(http.DefaultTransport),
+	}
+	s := New(Info{Service: "edge", Version: "test"}, slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)), Options{
+		PublicEndpoint: true,
+		Routes:         func(mux *http.ServeMux) { mux.Handle("GET /v1/x", proxy) },
+	})
+	gateway := httptest.NewServer(s.Handler())
+	defer gateway.Close()
+
+	req, err := http.NewRequest(http.MethodGet, gateway.URL+"/v1/x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("baggage", "user=mallory")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+	if got.Get("traceparent") == "" {
+		t.Fatal("the service got no trace context at all")
+	}
+	if b := got.Get("baggage"); b != "" {
+		t.Fatalf("the client's baggage reached the service: %q", b)
 	}
 }

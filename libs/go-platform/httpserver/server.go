@@ -38,8 +38,9 @@ type Options struct {
 	// Ready reports whether dependencies (Valkey) can serve traffic.
 	Ready func(ctx context.Context) error
 	// PublicEndpoint marks a server that the internet reaches directly (the edge gateway). Its
-	// server spans start a new trace and only link to a caller's trace context, so a client
-	// cannot choose trace ids or force sampling inside the bank.
+	// server spans start a new trace and only link to a caller's trace context, and the caller's
+	// baggage is dropped, so a client cannot choose trace ids, force sampling or plant baggage
+	// inside the bank.
 	PublicEndpoint bool
 }
 
@@ -81,10 +82,25 @@ func (s *Server) Handler() http.Handler {
 		otelhttp.WithSpanNameFormatter(spanName),
 		otelhttp.WithFilter(traced),
 	}
-	if s.opts.PublicEndpoint {
-		opts = append(opts, otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true }))
+	if !s.opts.PublicEndpoint {
+		return otelhttp.NewHandler(inner, "http.server", opts...)
 	}
-	return otelhttp.NewHandler(inner, "http.server", opts...)
+	opts = append(opts, otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true }))
+	return withoutClientBaggage(otelhttp.NewHandler(inner, "http.server", opts...))
+}
+
+// withoutClientBaggage drops the W3C baggage header before the OpenTelemetry handler reads it.
+// A public endpoint starts a new trace, but the handler still extracts the client's baggage into
+// the request context, and an instrumented client transport would then send it on to internal
+// services: deleting the header on the outgoing request is not enough on its own.
+func withoutClientBaggage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := r.Header["Baggage"]; ok {
+			r = r.Clone(r.Context())
+			r.Header.Del("Baggage")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // spanName names server spans after the matched route ("GET /auth/login"), never the raw path,

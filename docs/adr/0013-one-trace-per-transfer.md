@@ -25,8 +25,8 @@ publishes an event is not running when the event reaches Kafka.
   no-op, so tests and local runs need no collector.
 - **The gateway starts every trace.** Its server spans are public endpoints: a client's
   `traceparent` becomes a span link, never a parent, so a client cannot pick trace ids or force
-  sampling. The gateway strips `traceparent`, `tracestate` and `baggage` before proxying and the
-  transport writes its own.
+  sampling. The gateway drops a client's `baggage` before its server span reads it, strips
+  `traceparent`, `tracestate` and `baggage` before proxying, and the transport writes its own.
 - **Trace context goes through the outbox.** Each outbox table has a `traceparent` column, filled
   in the same transaction as the event from the span that wrote it. Debezium's EventRouter places
   it as a Kafka header, and consumers continue the trace from it, so a transfer, its ledger
@@ -34,7 +34,9 @@ publishes an event is not running when the event reaches Kafka.
 - **Span and metric names stay low-cardinality.** Server spans are named after the matched route,
   never the raw path; probes and build info are not traced.
 - **Logs carry the trace.** Access logs and service logs include `trace_id` and `span_id`, so a log
-  line opens its trace in Grafana and back.
+  line opens its trace in Grafana and back. fraud-service records them on its request span, so its
+  JSON lines carry them under `span`; it makes spans even when none are exported, so its logs keep
+  the caller's trace in local runs too.
 
 ## Consequences
 

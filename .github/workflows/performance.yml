@@ -97,8 +97,8 @@ jobs:
       - name: Gateway sessions (10,000 on the nightly run)
         run: ./scripts/k6.sh sessions.js
       - name: Every SLO kept its error budget, as the stack measured it
-        # The whole run fits in the 30 minute window for ci; the nightly run is longer.
-        run: SLO_WINDOW=${{ env.PROFILE == 'full' && '2h' || '30m' }} ./scripts/check-slos.sh
+        # The script picks the window from PROFILE: 30 minutes for ci, 2 hours for the nightly run.
+        run: ./scripts/check-slos.sh
       - name: One transfer is one trace across every service
         run: ./scripts/check-traces.sh
       - name: Read side matches the ledger after the load
@@ -130,14 +130,7 @@ jobs:
         if: env.CHAOS == 'true'
         run: RECONCILE_TIMEOUT=300 ./scripts/reconcile.sh
       - name: Nothing was dead-lettered
-        run: |
-          for topic in customer.events.dlq ledger.events.dlq payment.events.dlq; do
-            count=$($COMPOSE exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
-              --bootstrap-server kafka:9092 --topic "$topic" --from-beginning \
-              --timeout-ms 5000 2>/dev/null | wc -l)
-            echo "$topic: $count"
-            [ "$count" -eq 0 ] || { echo "events were dead-lettered on $topic"; exit 1; }
-          done
+        run: ./scripts/check-dead-letters.sh
       - name: k6 summaries
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

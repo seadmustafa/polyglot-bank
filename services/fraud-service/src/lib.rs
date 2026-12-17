@@ -21,6 +21,7 @@ use axum::routing::get;
 use axum::{Json, Router, middleware};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram};
+use opentelemetry::trace::TraceContextExt;
 use serde::Serialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -215,9 +216,17 @@ impl fraud::fraud_service_server::FraudService for FraudGrpcService {
             fraud.decision = Empty,
             fraud.model_version = Empty,
             fraud.cached = Empty,
+            trace_id = Empty,
+            span_id = Empty,
         );
         // The payment service's trace continues here; a call without one starts a new trace.
         let _ = span.set_parent(telemetry::parent_context(request.metadata()));
+        // Log lines inside the span carry its ids, so a warning can be found from its trace.
+        let ids = span.context().span().span_context().clone();
+        if ids.is_valid() {
+            span.record("trace_id", tracing::field::display(ids.trace_id()));
+            span.record("span_id", tracing::field::display(ids.span_id()));
+        }
         let input = request.into_inner();
         let result = span.in_scope(|| self.decide(&input));
         let code = match &result {
