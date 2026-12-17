@@ -224,12 +224,16 @@ What is in place today, each item linked to where it lives:
 
 - **Sessions:** `__Host-` cookies, `HttpOnly`, `Secure`, `SameSite=Strict`; session data encrypted
   with AES-256-GCM, keys stored as HMACs ([`session.go`](services/edge-gateway/internal/session/session.go)).
+  Parallel calls near token expiry share one refresh per session, so Keycloak's refresh-token
+  rotation never signs a customer out ([ADR 0008](docs/adr/0008-sessions-encrypted-in-valkey.md)).
 - **OIDC hardening:** PKCE, `state` bound to a login cookie, `nonce`, issuer, audience and
   authorised-party checks ([`client.go`](services/edge-gateway/internal/oidc/client.go)).
 - **CSRF:** state-changing API calls need the `X-CSRF-Token` header from the session
   ([`auth.go`](services/edge-gateway/internal/auth/auth.go)).
 - **Rate limits** per IP on `/auth` and per user on `/v1`
-  ([`ratelimit.go`](services/edge-gateway/internal/ratelimit/ratelimit.go)).
+  ([`ratelimit.go`](services/edge-gateway/internal/ratelimit/ratelimit.go)). Behind an ingress,
+  the web app's nginx trusts `X-Forwarded-For` only from the cluster's own ranges, so one client
+  cannot lock everyone out of sign-in (PT-07).
 - **Resource servers:** customer, ledger and payment validate the JWT and the `customer` role; reads
   are scoped to the owner ([ledger `SecurityConfig`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/adapter/security/SecurityConfig.java)).
 - **Money moves only through the saga:** ledger hold commands require payment-service's own
@@ -254,9 +258,10 @@ What is in place today, each item linked to where it lives:
   meets the restricted Pod Security Standard, mounts no service account token and puts every pod
   behind default-deny network policies ([`deploy/helm`](deploy/helm/polyglot-bank)).
 - **Trace context from the internet is not trusted:** the gateway starts its own trace, keeps the
-  caller's only as a link, and strips `traceparent`, `tracestate` and `baggage` before proxying
+  caller's only as a link, drops the caller's `baggage` before its own span can read it, and
+  strips `traceparent`, `tracestate` and `baggage` before proxying
   ([ADR 0013](docs/adr/0013-one-trace-per-transfer.md)). Access logs drop line breaks from
-  client-supplied values.
+  client-supplied values, and every service's logs carry the trace and span ids.
 - **DAST:** OWASP ZAP scans the running stack as a signed-in customer on every pull request and
   fails on any High alert or a regression in a control the bank relies on
   ([docs/security/dast.md](docs/security/dast.md)). Security journeys pin IDOR, CSRF, cookie,
@@ -293,7 +298,8 @@ plaintext behind network policies). Report vulnerabilities as described in [SECU
 - contract lint, or a generated client that is out of date;
 - the Compose platform not healthy, an outbox connector not running or no events reaching Kafka;
 - a Playwright or chaos journey, the read side not matching the ledger, or any event in a
-  dead-letter topic;
+  dead-letter topic (read from each topic's end offsets; the check fails if it cannot read them,
+  [`check-dead-letters.sh`](scripts/check-dead-letters.sh));
 - a fraud model below its quality gate, or golden vectors that disagree between Python and Rust;
 - an SLO not met under the k6 load, or a transfer under load without a complete trace
   ([`performance.yml`](.github/workflows/performance.yml), [docs/slos.md](docs/slos.md));
@@ -309,6 +315,13 @@ plaintext behind network policies). Report vulnerabilities as described in [SECU
 through Google's mirror ([`docker-hub-mirror`](.github/actions/docker-hub-mirror/action.yml)),
 retries image pulls with back-off, and downloads Trivy's databases from three registries in turn.
 A red build should mean a real problem.
+
+**Found while hardening.** Phase 5 fixed what its own tests and scans turned up: the gateway sent
+its security headers twice when a service also set them; the availability SLO read a run with no
+errors at all as "no traffic"; ZAP's contract import called sign-out and ended its own session
+before the active scan; the dead-letter gate could pass when Kafka was down; and a full load run was
+judged over too short a window. Each fix has a test or a check that fails without it, and the list
+is in [pull request #27](https://github.com/seadmustafa/polyglot-bank/pull/27).
 
 **Nightly:** the full load profile (50 transfers and 150 reads a second for 15 minutes, 10,000
 sessions, 2,000 fraud scores a second) and the chaos journeys under load, followed by
@@ -499,10 +512,11 @@ Only technology used in the repository today. Planned additions are listed in th
 ![Trivy](https://img.shields.io/badge/Trivy-1904DA?style=flat-square&logo=trivy&logoColor=white)
 ![gitleaks](https://img.shields.io/badge/gitleaks-1F2937?style=flat-square)
 ![Checkov](https://img.shields.io/badge/Checkov-1F2937?style=flat-square)
+![OWASP ZAP](https://img.shields.io/badge/OWASP_ZAP-00549E?style=flat-square)
 
 **Observability**
 ![Grafana LGTM](https://img.shields.io/badge/Grafana_LGTM-F46800?style=flat-square&logo=grafana&logoColor=white)
-![OpenTelemetry collector](https://img.shields.io/badge/OpenTelemetry_collector-425CC7?style=flat-square&logo=opentelemetry&logoColor=white)
+![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry_tracing-425CC7?style=flat-square&logo=opentelemetry&logoColor=white)
 ![Prometheus endpoints](https://img.shields.io/badge/Actuator_Prometheus-E6522C?style=flat-square&logo=prometheus&logoColor=white)
 
 **Machine learning**
@@ -518,10 +532,13 @@ Only technology used in the repository today. Planned additions are listed in th
 ![Vitest](https://img.shields.io/badge/Vitest-6E9F18?style=flat-square&logo=vitest&logoColor=white)
 ![pytest](https://img.shields.io/badge/pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
 ![Spectral](https://img.shields.io/badge/Spectral_+_buf-1F2937?style=flat-square)
+![k6](https://img.shields.io/badge/k6-7D64FF?style=flat-square&logo=k6&logoColor=white)
 
 **Delivery**
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 ![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
+![Helm](https://img.shields.io/badge/Helm-0F1689?style=flat-square&logo=helm&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-326CE5?style=flat-square&logo=kubernetes&logoColor=white)
 ![Gradle](https://img.shields.io/badge/Gradle-02303A?style=flat-square&logo=gradle&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-DE5FE9?style=flat-square&logo=uv&logoColor=white)
 ![pnpm](https://img.shields.io/badge/pnpm-F69220?style=flat-square&logo=pnpm&logoColor=white)
