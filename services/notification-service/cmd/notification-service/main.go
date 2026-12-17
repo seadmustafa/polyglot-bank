@@ -18,9 +18,11 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/seadmustafa/polyglot-bank/libs/go-platform/envconfig"
 	"github.com/seadmustafa/polyglot-bank/libs/go-platform/httpserver"
+	"github.com/seadmustafa/polyglot-bank/libs/go-platform/telemetry"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/api"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/broker"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/contacts"
@@ -99,6 +101,18 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	shutdownTelemetry, err := telemetry.Setup(ctx, telemetry.Service{Name: svc.Name, Version: svc.Version})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.http.ShutdownTimeout)
+		defer cancel()
+		if flushErr := shutdownTelemetry(flushCtx); flushErr != nil {
+			logger.Warn("telemetry flush failed", slog.String("error", flushErr.Error()))
+		}
+	}()
+
 	db, err := store.Open(ctx, cfg.databaseURL)
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
@@ -108,7 +122,8 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("migrations: %w", err)
 	}
 
-	client := &http.Client{Timeout: 5 * time.Second}
+	// Calls to customer-service and Keycloak are client spans that carry the trace onward.
+	client := &http.Client{Timeout: 5 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport)}
 	handler := notify.NewHandler(db, time.Now, newID)
 	go consume(ctx, logger, cfg, handler, cfg.consumerGroup, topics)
 	retryTopics := []string{topics[0] + ".retry", topics[1] + ".retry"}
@@ -140,7 +155,7 @@ func consume(ctx context.Context, logger *slog.Logger, cfg config, h broker.Hand
 			kgo.MetadataMaxAge(30*time.Second), // notice topics created after start-up
 		)
 		if err == nil {
-			c := &broker.Consumer{Client: client, Handler: h, Logger: logger.With("group", group), Now: time.Now,
+			c := &broker.Consumer{Group: group, Client: client, Handler: h, Logger: logger.With("group", group), Now: time.Now,
 				Backoff: broker.DefaultBackoff, Sleep: broker.SleepContext}
 			err = c.Run(ctx)
 			client.Close()

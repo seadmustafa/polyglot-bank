@@ -66,6 +66,23 @@ class MeApiIntegrationTest {
     }
 
     @Test
+    fun `outbox events carry the trace of the request that wrote them`() {
+        val traceId = "4bf92f3577b34da6a3ce929d0e0e4736"
+        mvc
+            .perform(get("/v1/me").with(customer("tracy")).header("traceparent", "00-$traceId-00f067aa0ba902b7-01"))
+            .andExpect(status().isOk)
+
+        val traceparent =
+            jdbc
+                .sql("SELECT o.traceparent FROM outbox o JOIN customers c ON o.aggregateid = c.id::text WHERE c.subject = :s")
+                .param("s", "tracy")
+                .query(String::class.java)
+                .single()
+        // Same trace, with a span of this service (not the caller's) as the consumer's parent.
+        assertThat(traceparent).matches("^00-$traceId-[0-9a-f]{16}-01$").doesNotContain("00f067aa0ba902b7")
+    }
+
+    @Test
     fun `kyc approval is stored and published, and cannot be submitted twice`() {
         val body = """{"documentType":"NATIONAL_ID","documentUploadId":"9b2f8c1e-0000-4000-8000-000000000001","selfieUploadId":"9b2f8c1e-0000-4000-8000-000000000002"}"""
 

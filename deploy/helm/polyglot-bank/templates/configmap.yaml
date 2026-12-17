@@ -1,0 +1,18 @@
+{{- $web := index .Values.components "web-app" }}
+{{- if and $web.enabled $web.realIp }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-app-real-ip
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: polyglot-bank
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  real-ip.conf: |
+    {{- range $web.realIp.from }}
+    set_real_ip_from {{ . }};
+    {{- end }}
+    real_ip_header {{ $web.realIp.header }};
+    real_ip_recursive on;
+{{- end }}

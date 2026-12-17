@@ -1,0 +1,108 @@
+name: DAST
+
+# OWASP ZAP against the running stack as a signed-in customer (docs/security/dast.md): a
+# baseline scan of the web app and an active scan of every operation in the public OpenAPI
+# contract, through the same nginx and gateway a browser uses. High risk alerts, and the
+# controls platform/security/zap/rules.tsv marks FAIL, fail the build.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 2 * * 1" # weekly, Monday 02:41 UTC, to pick up new ZAP rules
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dast-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24"
+  PNPM_VERSION: "10.28.0"
+  ZAP_IMAGE: zaproxy/zap-stable:2.16.1
+  COMPOSE: docker compose --env-file .env -f platform/compose/compose.yaml --profile apps
+
+jobs:
+  zap:
+    name: DAST (OWASP ZAP)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-hub-mirror
+      - name: Generate secrets, and let the scanner past the per-customer rate limit
+        run: |
+          ./scripts/generate-env.sh
+          echo "RATE_LIMIT_PER_MINUTE=100000" >> .env
+      - name: Pull images (retries ride out registry rate limits)
+        run: |
+          for attempt in 1 2 3 4 5; do
+            $COMPOSE pull --quiet --ignore-buildable && docker pull --quiet "$ZAP_IMAGE" && exit 0
+            echo "::warning::image pull attempt $attempt failed; retrying"
+            sleep $((attempt * 20))
+          done
+          exit 1
+      - name: Start the infrastructure and create topics and schemas
+        run: |
+          $COMPOSE up -d --wait --wait-timeout 600 \
+            postgres valkey keycloak mailpit kafka schema-registry kafka-connect
+          $COMPOSE run --rm kafka-init
+          $COMPOSE run --rm schema-registry-init
+      - name: Build and start the services
+        run: |
+          $COMPOSE up -d --build --wait --wait-timeout 900 \
+            customer-service ledger-service payment-service fraud-service notification-service \
+            insights-service edge-gateway web-app
+      - name: Wait until every service is ready
+        run: |
+          for url in http://localhost:8080/health/ready \
+                     http://localhost:8081/actuator/health/readiness \
+                     http://localhost:8083/actuator/health/readiness \
+                     http://localhost:8082/actuator/health/readiness \
+                     http://localhost:8084/health/ready \
+                     http://localhost:8085/health/ready \
+                     http://localhost:8086/health/ready \
+                     http://localhost:5173/auth/session; do
+            for i in $(seq 1 60); do
+              curl -fsS "$url" >/dev/null && break
+              [ "$i" = 60 ] && { echo "not ready: $url"; exit 1; }
+              sleep 3
+            done
+          done
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: tests/e2e/pnpm-lock.yaml
+      - name: Install Playwright (signs the scanner customer in)
+        working-directory: tests/e2e
+        run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: Scan
+        run: ./scripts/dast.sh
+      - name: ZAP reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-reports
+          path: dast-reports/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: Summary
+        if: always()
+        run: |
+          for f in dast-reports/baseline.md dast-reports/api.md; do
+            [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
+          true
+      - name: Service logs on failure
+        if: failure()
+        run: $COMPOSE logs --no-color --tail 300
+      - name: Tear down
+        if: always()
+        run: $COMPOSE down -v

@@ -1,0 +1,325 @@
+# Polyglot Bank on Kubernetes. One release per namespace: Services are named after their
+# component (edge-gateway, ledger-service, ...), as the services and nginx address each other.
+#
+# Secrets are never values here. Each component reads its secrets from a Secret named after it
+# (fromSecret below: each env variable and the Secret item it comes from), created by whatever
+# the cluster uses: External Secrets from Vault, Sealed Secrets, or a CI step. docs/operations.md
+# lists the keys.
+
+global:
+  image:
+    registry: ghcr.io/seadmustafa/polyglot-bank
+    # Required: an immutable tag (sha-<commit>, as the Images workflow publishes).
+    tag: ""
+    # Optional digests by component (edge-gateway: sha256:...). Where one is set it wins over the
+    # tag, so a release pins exactly the image it scanned and signed.
+    digests: {}
+    pullPolicy: IfNotPresent
+  imagePullSecrets: []
+
+  # Where the bank is reached from the internet, and the identity provider it trusts.
+  appBaseUrl: https://bank.example.com
+  oidc:
+    # The issuer in the tokens, as browsers see it.
+    issuer: https://auth.example.com/realms/polyglot-bank
+    # The same realm, as pods reach it.
+    internalBase: http://keycloak.identity.svc:8080/realms/polyglot-bank
+  postgres:
+    host: postgres.data.svc
+    port: 5432
+    # verify-full checks the server's certificate and name. Put the CA that signed it in a Secret
+    # (key ca.crt) and name it here; it is mounted read-only into every component that uses
+    # Postgres and passed to the driver as sslrootcert.
+    sslmode: verify-full
+    caFrom: ""
+  kafka:
+    bootstrap: kafka-bootstrap.kafka.svc:9092
+  valkey:
+    addr: valkey.data.svc:6379
+  smtp:
+    addr: smtp.mail.svc:587
+  # OTLP/HTTP endpoint of the cluster's OpenTelemetry collector.
+  otlpEndpoint: http://otel-collector.observability.svc:4318
+
+  # Applied to every component unless it sets its own.
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile: { type: RuntimeDefault }
+    fsGroupChangePolicy: OnRootMismatch
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    privileged: false
+    capabilities: { drop: [ALL] }
+
+ingress:
+  enabled: true
+  className: nginx
+  host: bank.example.com
+  annotations: {}
+  tls:
+    enabled: true
+    secretName: polyglot-bank-tls
+
+networkPolicy:
+  enabled: true
+  # Where the ingress controller runs; only it may reach the web app.
+  ingressController:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ingress-nginx
+    podSelector: {}
+  # Egress the pods need outside the release, by name. Each component lists the names it uses.
+  # The defaults allow the namespaces of the platform services above; tighten to pod selectors
+  # or CIDRs to match the cluster.
+  platform:
+    dns:
+      to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    postgres:
+      to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } } }]
+      ports: [{ port: 5432, protocol: TCP }]
+    valkey:
+      to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } } }]
+      ports: [{ port: 6379, protocol: TCP }]
+    kafka:
+      to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kafka } } }]
+      ports: [{ port: 9092, protocol: TCP }]
+    identity:
+      to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: identity } } }]
+      ports: [{ port: 8080, protocol: TCP }]
+    telemetry:
+      to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } } }]
+      ports: [{ port: 4318, protocol: TCP }]
+    smtp:
+      to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mail } } }]
+      ports: [{ port: 587, protocol: TCP }]
+
+# Shared by the JVM services: size the heap from the container limit, not the node.
+jvmOptions: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+
+components:
+  web-app:
+    enabled: true
+    image: web-app
+    # The UID:GID its Dockerfile runs as.
+    user: 101
+    annotations:
+      # nginx-unprivileged runs as UID 101, which owns its configuration; any other UID
+      # means rebuilding the image on a different base. Still non-root, no privileges.
+      checkov.io/skip1: CKV_K8S_40=nginx-unprivileged runs as UID 101 by design
+    port: 8080
+    probes: { liveness: /healthz, readiness: /healthz }
+    writablePaths: [/tmp, /var/cache/nginx]
+    replicas: 2
+    resources:
+      requests: { cpu: 50m, memory: 32Mi }
+      limits: { memory: 64Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6, cpu: 70 }
+    pdb: { minAvailable: 1 }
+    # Only the ingress controller reaches the web app; it reaches only the gateway.
+    allowFromIngressController: true
+    # The ingress controller is the only client network policies let in, so nginx believes its
+    # X-Forwarded-For from these ranges; the gateway then rate-limits sign-ins per customer
+    # address, not per ingress pod. Narrow them to the pod network if you know it.
+    realIp:
+      from: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      header: X-Forwarded-For
+    calls: [edge-gateway]
+    platform: [dns]
+
+  edge-gateway:
+    enabled: true
+    image: edge-gateway
+    # The UID:GID its Dockerfile runs as.
+    user: 65532
+    port: 8080
+    probes: { liveness: /health/live, readiness: /health/ready }
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 64Mi }
+      limits: { memory: 256Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, cpu: 70 }
+    pdb: { minAvailable: 1 }
+    env:
+      LISTEN_ADDR: ":8080"
+      APP_BASE_URL: "{{ .Values.global.appBaseUrl }}"
+      OIDC_PUBLIC_BASE: "{{ .Values.global.oidc.issuer }}"
+      OIDC_INTERNAL_BASE: "{{ .Values.global.oidc.internalBase }}"
+      VALKEY_ADDR: "{{ .Values.global.valkey.addr }}"
+      # nginx in front overwrites X-Forwarded-For with the client address (apps/web-app/nginx.conf).
+      TRUST_PROXY_HEADERS: "true"
+      UPSTREAM_CUSTOMER: http://customer-service:8081
+      UPSTREAM_LEDGER: http://ledger-service:8083
+      UPSTREAM_PAYMENT: http://payment-service:8082
+      UPSTREAM_NOTIFICATION: http://notification-service:8086
+      UPSTREAM_INSIGHTS: http://insights-service:8085
+    fromSecret:
+      - { env: OIDC_CLIENT_SECRET, item: oidc-client-secret }
+      - { env: VALKEY_PASSWORD, item: valkey-password }
+      - { env: SESSION_SECRET, item: session-secret }
+    calls: [customer-service, ledger-service, payment-service, notification-service, insights-service]
+    platform: [dns, valkey, identity, telemetry]
+
+  customer-service:
+    enabled: true
+    image: customer-service
+    # The UID:GID its Dockerfile runs as.
+    user: 10001
+    port: 8081
+    jvm: true
+    probes: { liveness: /actuator/health/liveness, readiness: /actuator/health/readiness }
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { memory: 768Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6, cpu: 70 }
+    pdb: { minAvailable: 1 }
+    env:
+      PORT: "8081"
+      DB_URL: "jdbc:postgresql://{{ .Values.global.postgres.host }}:{{ .Values.global.postgres.port }}/customer_db?{{ include `pb.pgTls` . }}"
+      DB_USERNAME: customer_svc
+      OIDC_ISSUER: "{{ .Values.global.oidc.issuer }}"
+      OIDC_JWKS_URI: "{{ .Values.global.oidc.internalBase }}/protocol/openid-connect/certs"
+    fromSecret:
+      - { env: DB_PASSWORD, item: db-password }
+    platform: [dns, postgres, identity, telemetry]
+
+  ledger-service:
+    enabled: true
+    image: ledger-service
+    # The UID:GID its Dockerfile runs as.
+    user: 10001
+    port: 8083
+    jvm: true
+    probes: { liveness: /actuator/health/liveness, readiness: /actuator/health/readiness }
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { memory: 768Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6, cpu: 70 }
+    pdb: { minAvailable: 1 }
+    env:
+      PORT: "8083"
+      DB_URL: "jdbc:postgresql://{{ .Values.global.postgres.host }}:{{ .Values.global.postgres.port }}/ledger_db?{{ include `pb.pgTls` . }}"
+      DB_USERNAME: ledger_svc
+      OIDC_ISSUER: "{{ .Values.global.oidc.issuer }}"
+      OIDC_JWKS_URI: "{{ .Values.global.oidc.internalBase }}/protocol/openid-connect/certs"
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      # Demo funding lets customers mint test money. Never on outside a demo (PT-05).
+      DEMO_FUNDING_ENABLED: "false"
+    fromSecret:
+      - { env: DB_PASSWORD, item: db-password }
+    calls: [customer-service]
+    platform: [dns, postgres, identity, telemetry]
+
+  payment-service:
+    enabled: true
+    image: payment-service
+    # The UID:GID its Dockerfile runs as.
+    user: 10001
+    port: 8082
+    jvm: true
+    probes: { liveness: /actuator/health/liveness, readiness: /actuator/health/readiness }
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { memory: 768Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 8, cpu: 70 }
+    pdb: { minAvailable: 1 }
+    env:
+      PORT: "8082"
+      DB_URL: "jdbc:postgresql://{{ .Values.global.postgres.host }}:{{ .Values.global.postgres.port }}/payment_db?{{ include `pb.pgTls` . }}"
+      DB_USERNAME: payment_svc
+      OIDC_ISSUER: "{{ .Values.global.oidc.issuer }}"
+      OIDC_JWKS_URI: "{{ .Values.global.oidc.internalBase }}/protocol/openid-connect/certs"
+      OIDC_INTERNAL_BASE: "{{ .Values.global.oidc.internalBase }}"
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      LEDGER_SERVICE_URL: http://ledger-service:8083
+      FRAUD_SERVICE_HOST: fraud-service
+      FRAUD_SERVICE_PORT: "9090"
+      SERVICE_CLIENT_ID: pb-payment
+    fromSecret:
+      - { env: DB_PASSWORD, item: db-password }
+      - { env: PB_PAYMENT_CLIENT_SECRET, item: client-secret }
+    calls: [customer-service, ledger-service, fraud-service]
+    platform: [dns, postgres, identity, telemetry]
+
+  fraud-service:
+    enabled: true
+    image: fraud-service
+    # The UID:GID its Dockerfile runs as.
+    user: 65532
+    port: 8084
+    extraPorts: [{ name: grpc, port: 9090 }]
+    probes: { liveness: /health/live, readiness: /health/ready }
+    replicas: 2
+    resources:
+      requests: { cpu: 200m, memory: 128Mi }
+      limits: { memory: 256Mi }
+    # Fixed at two for availability, no autoscaling: each replica keeps its own customer history
+    # (ADR 12), so more replicas would thin out the velocity features. See ADR 15.
+    autoscaling: { enabled: false }
+    pdb: { minAvailable: 1 }
+    env:
+      LISTEN_ADDR: "0.0.0.0:8084"
+      GRPC_LISTEN_ADDR: "0.0.0.0:9090"
+      FRAUD_DECISION_CACHE_SIZE: "100000"
+    # Callers reach it on gRPC only, and payment-service is the only caller (PT-01): nothing
+    # else may ask for a fraud decision. Its HTTP port serves probes alone.
+    inboundPort: 9090
+    platform: [dns, telemetry]
+
+  insights-service:
+    enabled: true
+    image: insights-service
+    # The UID:GID its Dockerfile runs as.
+    user: 10001
+    port: 8085
+    probes: { liveness: /health/live, readiness: /health/ready }
+    writablePaths: [/tmp]
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 192Mi }
+      limits: { memory: 384Mi }
+    # Kafka consumers scale with partitions, not CPU: replicas stay fixed.
+    autoscaling: { enabled: false }
+    pdb: { minAvailable: 1 }
+    env:
+      LISTEN_PORT: "8085"
+      DATABASE_URL: "postgresql://insights_svc@{{ .Values.global.postgres.host }}:{{ .Values.global.postgres.port }}/insights_db?{{ include `pb.pgTls` . }}"
+      KAFKA_BOOTSTRAP: "{{ .Values.global.kafka.bootstrap }}"
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+    fromSecret:
+      - { env: PGPASSWORD, item: db-password }
+    calls: [customer-service]
+    platform: [dns, postgres, kafka, telemetry]
+
+  notification-service:
+    enabled: true
+    image: notification-service
+    # The UID:GID its Dockerfile runs as.
+    user: 65532
+    port: 8086
+    probes: { liveness: /health/live, readiness: /health/ready }
+    replicas: 2
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 128Mi }
+    autoscaling: { enabled: false }
+    pdb: { minAvailable: 1 }
+    env:
+      LISTEN_ADDR: ":8086"
+      DATABASE_URL: "postgres://notification_svc@{{ .Values.global.postgres.host }}:{{ .Values.global.postgres.port }}/notification_db?{{ include `pb.pgTls` . }}"
+      KAFKA_BOOTSTRAP: "{{ .Values.global.kafka.bootstrap }}"
+      SMTP_ADDR: "{{ .Values.global.smtp.addr }}"
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      OIDC_INTERNAL_BASE: "{{ .Values.global.oidc.internalBase }}"
+      SERVICE_CLIENT_ID: pb-notification
+    fromSecret:
+      - { env: PGPASSWORD, item: db-password }
+      - { env: PB_NOTIFICATION_CLIENT_SECRET, item: client-secret }
+    calls: [customer-service]
+    platform: [dns, postgres, kafka, identity, smtp, telemetry]

@@ -1,0 +1,149 @@
+name: Performance
+
+# Phase 5 exit gate: the SLOs hold under load (docs/slos.md, ADR 0014).
+#
+# Pull requests and main run the "ci" profile: a few minutes of load sized for a shared runner,
+# with k6 thresholds set at the SLOs, then the SLO recording rules and a cross-service trace are
+# checked against what the stack itself measured. Every night the "full" profile runs (10,000
+# gateway sessions, 2,000 fraud scores a second), followed by the chaos journeys under load and a
+# reconciliation of the read side against the ledger.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 1 * * *"
+  # A manual run is the nightly run: full profile and chaos. (Dispatch inputs are kept out on
+  # purpose, so nothing a caller types can change what the workflow builds or runs.)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24"
+  PNPM_VERSION: "10.28.0"
+  K6_IMAGE: grafana/k6:1.8.3
+  COMPOSE: docker compose --env-file .env -f platform/compose/compose.yaml --profile apps
+  PROFILE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'ci' }}
+  CHAOS: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  load:
+    name: SLOs under load (k6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-hub-mirror
+      - name: Generate secrets
+        run: ./scripts/generate-env.sh
+      - name: Pull images (retries ride out registry rate limits)
+        run: |
+          for attempt in 1 2 3 4 5; do
+            $COMPOSE pull --quiet --ignore-buildable && docker pull --quiet "$K6_IMAGE" && exit 0
+            echo "::warning::image pull attempt $attempt failed; retrying"
+            sleep $((attempt * 20))
+          done
+          exit 1
+      - name: Start the infrastructure, with telemetry, and create topics and schemas
+        run: |
+          $COMPOSE up -d --wait --wait-timeout 600 \
+            postgres valkey keycloak mailpit kafka schema-registry kafka-connect otel-lgtm
+          $COMPOSE run --rm kafka-init
+          $COMPOSE run --rm schema-registry-init
+      - name: Build and start the services
+        run: |
+          $COMPOSE up -d --build --wait --wait-timeout 900 \
+            customer-service ledger-service payment-service fraud-service notification-service \
+            insights-service edge-gateway web-app
+      - name: Wait until every service is ready
+        run: |
+          for url in http://localhost:8080/health/ready \
+                     http://localhost:8081/actuator/health/readiness \
+                     http://localhost:8083/actuator/health/readiness \
+                     http://localhost:8082/actuator/health/readiness \
+                     http://localhost:8084/health/ready \
+                     http://localhost:8085/health/ready \
+                     http://localhost:8086/health/ready \
+                     http://localhost:5173/auth/session \
+                     http://localhost:3000/api/health; do
+            for i in $(seq 1 60); do
+              curl -fsS "$url" >/dev/null && break
+              [ "$i" = 60 ] && { echo "not ready: $url"; exit 1; }
+              sleep 3
+            done
+          done
+      - name: Register the outbox connectors
+        run: |
+          $COMPOSE run --rm kafka-connect-init
+          for c in polyglot-customer-outbox polyglot-ledger-outbox polyglot-payment-outbox; do
+            for i in $(seq 1 30); do
+              status=$(curl -fsS "http://localhost:8092/connectors/$c/status" || true)
+              grep -q '"state":"FAILED"' <<<"$status" && { echo "$c failed: $status"; exit 1; }
+              [ "$(grep -o '"state":"RUNNING"' <<<"$status" | wc -l)" -ge 2 ] && break
+              [ "$i" = 30 ] && { echo "$c not running: $status"; exit 1; }
+              sleep 2
+            done
+          done
+      - name: Fraud scoring at the fraud-latency SLO
+        run: ./scripts/k6.sh fraud.js
+      - name: Transfers and reads at the API SLOs
+        run: ./scripts/k6.sh transfers.js
+      - name: Gateway sessions (10,000 on the nightly run)
+        run: ./scripts/k6.sh sessions.js
+      - name: Every SLO kept its error budget, as the stack measured it
+        # The script picks the window from PROFILE: 30 minutes for ci, 2 hours for the nightly run.
+        run: ./scripts/check-slos.sh
+      - name: One transfer is one trace across every service
+        run: ./scripts/check-traces.sh
+      - name: Read side matches the ledger after the load
+        run: RECONCILE_TIMEOUT=180 ./scripts/reconcile.sh
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: env.CHAOS == 'true'
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: env.CHAOS == 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: tests/e2e/pnpm-lock.yaml
+      - name: Chaos journeys under load (ledger and Kafka outages while transfers flow)
+        if: env.CHAOS == 'true'
+        run: |
+          (cd tests/e2e && pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium)
+          # Background load without thresholds: the outages are meant to hurt; what must hold is
+          # that nothing is lost, which the journeys and the checks below verify.
+          K6_ARGS="--no-thresholds" PROFILE=ci ./scripts/k6.sh transfers.js > k6-chaos.log 2>&1 &
+          load=$!
+          sleep 60
+          set -a; . ./.env; set +a
+          (cd tests/e2e && CHAOS=1 pnpm exec playwright test tests/chaos.spec.ts)
+          wait "$load" || { tail -50 k6-chaos.log; exit 1; }
+      - name: Read side still matches the ledger after the outages
+        if: env.CHAOS == 'true'
+        run: RECONCILE_TIMEOUT=300 ./scripts/reconcile.sh
+      - name: Nothing was dead-lettered
+        run: ./scripts/check-dead-letters.sh
+      - name: k6 summaries
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: k6-${{ env.PROFILE }}
+          path: |
+            tests/perf/results/
+            k6-chaos.log
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Service logs on failure
+        if: failure()
+        run: $COMPOSE logs --no-color --tail 300
+      - name: Tear down
+        if: always()
+        run: $COMPOSE down -v

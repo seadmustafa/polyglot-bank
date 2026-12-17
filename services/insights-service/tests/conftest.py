@@ -65,3 +65,27 @@ def opened(account: UUID, customer: UUID, iban: str, currency: str = "TRY") -> d
         "iban": iban,
         "currency": currency,
     }
+
+
+@pytest.fixture(scope="session")
+def exported_spans() -> Any:
+    """An in-memory tracer installed once, as the global provider can only be set once."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from insights_service.telemetry import install_propagator
+
+    install_propagator()
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+    return exporter
+
+
+@pytest.fixture
+def spans(exported_spans: Any) -> Any:
+    exported_spans.clear()
+    return exported_spans

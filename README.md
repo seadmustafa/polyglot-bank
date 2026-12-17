@@ -23,11 +23,13 @@ outbox, CQRS and hexagonal architecture fit together in code you can run, test a
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 > [!NOTE]
-> **Status:** Phases 1–4 of 6 are done. You can sign in, verify your identity, open accounts, add
+> **Status:** Phases 1–5 of 6 are done. You can sign in, verify your identity, open accounts, add
 > demo money and send transfers through the saga, with fraud scoring by rules and an ONNX model,
 > analyst review, crash recovery, notifications by e-mail and in the app, and account history and
-> monthly statements from a separate read side. Hardening (Phase 5) and the documentation set
-> (Phase 6) are **planned** and marked as such below.
+> monthly statements from a separate read side. Every transfer is one trace across six services,
+> four SLOs are checked under load on every pull request, OWASP ZAP attacks the stack as a signed-in
+> customer, and a Helm chart runs the bank on Kubernetes. The documentation set and the remaining
+> hardening items (Phase 6) are **planned** and marked as such below.
 
 ## Contents
 
@@ -65,7 +67,9 @@ repository builds a small bank end to end so those gaps can be shown, tested and
 
 - Not a production bank: KYC uses a stub verifier, the fraud model is trained on synthetic data
   and there is no real money movement.
-- No Kubernetes yet; Docker Compose only. Helm is **Planned (Phase 5)**.
+- Not a platform: the [Helm chart](deploy/helm/polyglot-bank) deploys the application tier only.
+  Postgres, Kafka, Valkey, Keycloak and telemetry come from their own operators or managed services
+  ([ADR 0015](docs/adr/0015-helm-for-the-application-tier.md)).
 - No workflow engine: the saga is hand-built on purpose ([ADR 0003](docs/adr/0003-hand-built-saga-orchestrator.md)).
 
 <p align="right"><a href="#top">Back to top</a></p>
@@ -97,7 +101,10 @@ repository builds a small bank end to end so those gaps can be shown, tested and
   golden vectors prove both sides compute the same thing ([`ml/fraud-model`](ml/fraud-model), [`model.rs`](services/fraud-service/src/model.rs)).
 - **Chaos-tested.** CI stops the ledger in the middle of a transfer and stops Kafka during one, and
   checks that every transfer finishes once and every event arrives
-  ([`chaos.spec.ts`](tests/e2e/tests/chaos.spec.ts)).
+  ([`chaos.spec.ts`](tests/e2e/tests/chaos.spec.ts)); every night it does so under load.
+- **SLOs checked under load.** Four objectives, generated burn-rate alerts with unit tests, and a
+  k6 run on every pull request that fails if an SLO is missed or a transfer leaves no complete
+  trace across the six services ([docs/slos.md](docs/slos.md), [`tests/perf`](tests/perf)).
 - **Contracts first.** OpenAPI 3.1, Protobuf and 17 Avro schemas are linted in CI, and the web app's
   typed client is regenerated and diffed against the spec
   ([`contracts/`](contracts)).
@@ -145,12 +152,12 @@ One language per workload, each chosen for a property we intend to measure
 
 | Service | Language | Why | Evidence |
 | --- | --- | --- | --- |
-| edge-gateway | Go | Many concurrent connections at low memory; a static binary that starts fast | [`proxy.go`](services/edge-gateway/internal/proxy/proxy.go); 10,000-session load test **Planned (Phase 5)** |
+| edge-gateway | Go | Many concurrent connections at low memory; a static binary that starts fast | [`proxy.go`](services/edge-gateway/internal/proxy/proxy.go); 10,000-session load test in [`sessions.js`](tests/perf/sessions.js), nightly |
 | customer-service | Kotlin | Null safety and concise domain types for KYC rules | [`KycStatus.kt`](services/customer-service/src/main/kotlin/io/github/seadmustafa/polyglotbank/customer/domain/KycStatus.kt), [`KycStatusTest`](services/customer-service/src/test/kotlin/io/github/seadmustafa/polyglotbank/customer/domain/KycStatusTest.kt) |
 | ledger-service | Java | Mature transactions, row locks and exact `BigDecimal` money | [`Money.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Money.java), [`Iban.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Iban.java), [`ReservationService.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/application/ReservationService.java) (row locks; concurrent holds never overdraw) |
 | payment-service | Java | Saga state and its outbox row commit in one local transaction | [`TransferService.java`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/application/TransferService.java) |
-| fraud-service | Rust | On every transfer, so tail latency matters: no GC pauses, memory safety | [`fraud.proto`](contracts/proto/polyglotbank/fraud/v1/fraud.proto), [`lib.rs`](services/fraud-service/src/lib.rs); p99 benchmark **Planned (Phase 5)** |
-| notification-service | Go | Concurrent consumers, dispatcher and API in one small static binary | [`broker.go`](services/notification-service/internal/broker/broker.go), [`mailer.go`](services/notification-service/internal/mailer/mailer.go); push (SSE) **Planned (Phase 5)** |
+| fraud-service | Rust | On every transfer, so tail latency matters: no GC pauses, memory safety | [`fraud.proto`](contracts/proto/polyglotbank/fraud/v1/fraud.proto), [`lib.rs`](services/fraud-service/src/lib.rs); p99.9 under 25 ms at 2,000 scores a second ([`fraud.js`](tests/perf/fraud.js), [`scoring.rs`](services/fraud-service/benches/scoring.rs)) |
+| notification-service | Go | Concurrent consumers, dispatcher and API in one small static binary | [`broker.go`](services/notification-service/internal/broker/broker.go), [`mailer.go`](services/notification-service/internal/mailer/mailer.go); push (SSE) **Planned (Phase 6)** |
 | insights-service | Python | Aggregation, reporting and ML tooling live in this ecosystem | [`read_model.py`](services/insights-service/src/insights_service/read_model.py) (running balances and statements in SQL); model training in [`ml/fraud-model`](ml/fraud-model) |
 | web-app | TypeScript | A client generated from OpenAPI catches contract drift at compile time | [`schema.d.ts`](apps/web-app/src/api/schema.d.ts) and the drift check in [`ci.yml`](.github/workflows/ci.yml) |
 
@@ -180,6 +187,9 @@ One language per workload, each chosen for a property we intend to measure
 | Reconciliation | [`reconcile.sh`](scripts/reconcile.sh) | Proves the read side agrees with the ledger, account by account | Done, a CI gate |
 | Keyset (cursor) pagination | [`read_model.py`](services/insights-service/src/insights_service/read_model.py) | Stable pages while new entries arrive | Done |
 | Model hand-over through ONNX, with a quality gate | [`train.py`](ml/fraud-model/src/fraud_model/train.py), [`model.rs`](services/fraud-service/src/model.rs) | Train in Python, serve in Rust, ship only a model that passed its gate ([ADR 0012](docs/adr/0012-fraud-model-onnx-hand-over.md)) | Done |
+| Trace context through the outbox | [`TraceContextCarrier.java`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/observability/TraceContextCarrier.java), [`register-outbox-connectors.sh`](platform/kafka/register-outbox-connectors.sh) | One trace from the browser's request to the e-mail and the statement line, across Kafka ([ADR 0013](docs/adr/0013-one-trace-per-transfer.md)) | Done |
+| Multi-window, multi-burn-rate SLO alerts | [`generate-slo-rules.py`](scripts/generate-slo-rules.py), [`slo.rules.yaml`](platform/observability/rules/slo.rules.yaml) | Page when the error budget burns fast, open a ticket when it burns slowly, stay quiet otherwise ([ADR 0014](docs/adr/0014-slos-and-the-performance-gate.md)) | Done, alert rules unit-tested |
+| Default-deny network policies from the call graph | [`networkpolicy.yaml`](deploy/helm/polyglot-bank/templates/networkpolicy.yaml) | Each pod talks only to what it calls; only payment-service reaches the fraud scorer ([ADR 0015](docs/adr/0015-helm-for-the-application-tier.md)) | Done |
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -214,12 +224,16 @@ What is in place today, each item linked to where it lives:
 
 - **Sessions:** `__Host-` cookies, `HttpOnly`, `Secure`, `SameSite=Strict`; session data encrypted
   with AES-256-GCM, keys stored as HMACs ([`session.go`](services/edge-gateway/internal/session/session.go)).
+  Parallel calls near token expiry share one refresh per session, so Keycloak's refresh-token
+  rotation never signs a customer out ([ADR 0008](docs/adr/0008-sessions-encrypted-in-valkey.md)).
 - **OIDC hardening:** PKCE, `state` bound to a login cookie, `nonce`, issuer, audience and
   authorised-party checks ([`client.go`](services/edge-gateway/internal/oidc/client.go)).
 - **CSRF:** state-changing API calls need the `X-CSRF-Token` header from the session
   ([`auth.go`](services/edge-gateway/internal/auth/auth.go)).
 - **Rate limits** per IP on `/auth` and per user on `/v1`
-  ([`ratelimit.go`](services/edge-gateway/internal/ratelimit/ratelimit.go)).
+  ([`ratelimit.go`](services/edge-gateway/internal/ratelimit/ratelimit.go)). Behind an ingress,
+  the web app's nginx trusts `X-Forwarded-For` only from the cluster's own ranges, so one client
+  cannot lock everyone out of sign-in (PT-07).
 - **Resource servers:** customer, ledger and payment validate the JWT and the `customer` role; reads
   are scoped to the owner ([ledger `SecurityConfig`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/adapter/security/SecurityConfig.java)).
 - **Money moves only through the saga:** ledger hold commands require payment-service's own
@@ -240,15 +254,28 @@ What is in place today, each item linked to where it lives:
 - **Read side SQL:** one fixed, parameterised query per endpoint; no SQL is assembled from input
   ([`read_model.py`](services/insights-service/src/insights_service/read_model.py)).
 - **Containers:** read-only root file systems, all capabilities dropped, `no-new-privileges`, ports
-  bound to `127.0.0.1` ([`compose.yaml`](platform/compose/compose.yaml)).
+  bound to `127.0.0.1` ([`compose.yaml`](platform/compose/compose.yaml)). On Kubernetes the chart
+  meets the restricted Pod Security Standard, mounts no service account token and puts every pod
+  behind default-deny network policies ([`deploy/helm`](deploy/helm/polyglot-bank)).
+- **Trace context from the internet is not trusted:** the gateway starts its own trace, keeps the
+  caller's only as a link, drops the caller's `baggage` before its own span can read it, and
+  strips `traceparent`, `tracestate` and `baggage` before proxying
+  ([ADR 0013](docs/adr/0013-one-trace-per-transfer.md)). Access logs drop line breaks from
+  client-supplied values, and every service's logs carry the trace and span ids.
+- **DAST:** OWASP ZAP scans the running stack as a signed-in customer on every pull request and
+  fails on any High alert or a regression in a control the bank relies on
+  ([docs/security/dast.md](docs/security/dast.md)). Security journeys pin IDOR, CSRF, cookie,
+  header and logout behaviour ([`security.spec.ts`](tests/e2e/tests/security.spec.ts)). Findings
+  and their status are in the [penetration test self-assessment](docs/security/pentest-self-assessment.md),
+  an internal review and not an independent test.
 - **Secrets:** generated into a git-ignored `.env` by [`generate-env.sh`](scripts/generate-env.sh);
   gitleaks scans the full history on every push.
 - **Scanners:** CodeQL, Semgrep, Trivy, Checkov, hadolint, dependency review, gosec, govulncheck,
   cargo-deny, bandit, pip-audit, `pnpm audit` ([`security.yml`](.github/workflows/security.yml)).
 
-**Planned:** PII encryption with Vault Transit (the key is created by `make init`, no service uses
-it yet), DAST with OWASP ZAP and a pentest report **(Phase 5)**. Report vulnerabilities as described
-in [SECURITY.md](SECURITY.md).
+**Planned (Phase 6):** PII encryption with Vault Transit (the key is created by `make init`, no
+service uses it yet), and mTLS between services with SASL/TLS on Kafka (today in-cluster traffic is
+plaintext behind network policies). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -256,12 +283,12 @@ in [SECURITY.md](SECURITY.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/testing-pyramid-dark.svg">
-  <img src="docs/diagrams/testing-pyramid-light.svg" width="880" alt="Testing pyramid, bottom to top: unit tests in all six languages; ArchUnit architecture tests; Testcontainers PostgreSQL integration tests for accounts, holds under concurrency, the saga and its recovery; contract checks for OpenAPI, Protobuf, Avro and the generated TypeScript client; Playwright end-to-end and chaos journeys (ledger and Kafka outages). Load and stress tests are planned for phase 5.">
+  <img src="docs/diagrams/testing-pyramid-light.svg" width="880" alt="Testing pyramid, bottom to top: unit tests in all six languages; ArchUnit architecture tests; Testcontainers PostgreSQL integration tests for accounts, holds under concurrency, the saga and its recovery; contract checks for OpenAPI, Protobuf, Avro and the generated TypeScript client; Playwright end-to-end and chaos journeys (ledger and Kafka outages) and security journeys; k6 load tests judged by the SLOs, nightly chaos under load, and OWASP ZAP as a signed-in customer. Property-based, mutation and consumer contract tests are planned for phase 6.">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/devsecops-pipeline-dark.svg">
-  <img src="docs/diagrams/devsecops-pipeline-light.svg" width="880" alt="DevSecOps pipeline. ci.yml builds and tests Go (three modules), Rust, Python, TypeScript and the Java and Kotlin services with linters and vulnerability checks, then lints contracts, boots the platform with Docker Compose, runs Playwright and chaos journeys and checks the SonarQube Cloud quality gate. security.yml and codeql.yml run gitleaks, Semgrep, Trivy, Checkov, hadolint, dependency review and CodeQL. images.yml on main builds eight images, gates on Trivy, writes a CycloneDX SBOM, pushes to GHCR and signs with cosign.">
+  <img src="docs/diagrams/devsecops-pipeline-light.svg" width="880" alt="DevSecOps pipeline. ci.yml builds and tests Go (three modules), Rust, Python, TypeScript and the Java and Kotlin services with linters and vulnerability checks, then lints contracts, boots the platform with Docker Compose, runs Playwright and chaos journeys and checks the SonarQube Cloud quality gate; it also lints the Helm chart, validates it against the Kubernetes schemas and has a kind API server admit it. performance.yml runs k6 against the SLOs, and dast.yml runs OWASP ZAP. security.yml and codeql.yml run gitleaks, Semgrep, Trivy, Checkov, hadolint, dependency review and CodeQL. images.yml on main builds eight images, gates on Trivy, writes a CycloneDX SBOM, pushes to GHCR and signs with cosign.">
 </picture>
 
 **Gates that fail a pull request:**
@@ -271,8 +298,14 @@ in [SECURITY.md](SECURITY.md).
 - contract lint, or a generated client that is out of date;
 - the Compose platform not healthy, an outbox connector not running or no events reaching Kafka;
 - a Playwright or chaos journey, the read side not matching the ledger, or any event in a
-  dead-letter topic;
+  dead-letter topic (read from each topic's end offsets; the check fails if it cannot read them,
+  [`check-dead-letters.sh`](scripts/check-dead-letters.sh));
 - a fraud model below its quality gate, or golden vectors that disagree between Python and Rust;
+- an SLO not met under the k6 load, or a transfer under load without a complete trace
+  ([`performance.yml`](.github/workflows/performance.yml), [docs/slos.md](docs/slos.md));
+- an SLO rule file out of step with its generator, or an alert rule unit test failing;
+- a High ZAP alert, or a regression in a security control ZAP checks ([`dast.yml`](.github/workflows/dast.yml));
+- a Helm chart that fails lint, schema validation, Checkov or the restricted Pod Security Standard;
 - the SonarQube Cloud quality gate;
 - fixable high or critical vulnerabilities in dependencies or images (Trivy), or a secret in the
   history (gitleaks);
@@ -283,9 +316,17 @@ through Google's mirror ([`docker-hub-mirror`](.github/actions/docker-hub-mirror
 retries image pulls with back-off, and downloads Trivy's databases from three registries in turn.
 A red build should mean a real problem.
 
-**Not yet:** property-based tests, consumer-driven contract tests, mutation tests, load and stress
-tests, and a scheduled chaos suite **(Planned, Phase 5)**. The full list is in
-[docs/testing.md](docs/testing.md).
+**Found while hardening.** Phase 5 fixed what its own tests and scans turned up: the gateway sent
+its security headers twice when a service also set them; the availability SLO read a run with no
+errors at all as "no traffic"; ZAP's contract import called sign-out and ended its own session
+before the active scan; the dead-letter gate could pass when Kafka was down; and a full load run was
+judged over too short a window. Each fix has a test or a check that fails without it, and the list
+is in [pull request #27](https://github.com/seadmustafa/polyglot-bank/pull/27).
+
+**Nightly:** the full load profile (50 transfers and 150 reads a second for 15 minutes, 10,000
+sessions, 2,000 fraud scores a second) and the chaos journeys under load, followed by
+reconciliation. **Not yet:** property-based tests, consumer-driven contract tests and mutation tests
+**(Planned, Phase 6)**. The full list is in [docs/testing.md](docs/testing.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -320,6 +361,9 @@ that approves every upload except two reserved test ids, which send the case to 
 make e2e      # Playwright journeys against the running stack
 make chaos    # stop the ledger and Kafka during transfers; nothing may be lost
 make reconcile          # the read side must match the ledger, account by account
+make perf     # k6 load, then check the SLOs and the traces (PROFILE=smoke|ci|full)
+make dast     # OWASP ZAP as a signed-in customer (raise RATE_LIMIT_PER_MINUTE first)
+make helm-check         # lint the Helm chart and validate its manifests
 make train-fraud-model  # retrain the fraud model, gate it and write it to fraud-service
 make test     # unit and integration tests for every language
 make down     # stop, keep data   ·   make clean  # stop and delete data
@@ -344,9 +388,11 @@ services/
 libs/go-platform/        shared Go HTTP server and config helpers
 ml/fraud-model/          Python: fraud model training, quality gate and ONNX export
 contracts/               OpenAPI, Protobuf, Avro (+ generator)
-platform/                Compose, Keycloak realm, Kafka topics, Postgres and Vault init
-tests/e2e/               Playwright journeys
-scripts/                 secrets generation and read-side reconciliation
+platform/                Compose, Keycloak realm, Kafka topics, Postgres and Vault init, SLO rules and dashboards
+deploy/helm/             Helm chart for the application tier on Kubernetes
+tests/e2e/               Playwright journeys, chaos and security
+tests/perf/              k6 load tests (fraud gRPC, transfers, 10,000 sessions)
+scripts/                 secrets, reconciliation, SLO and trace checks, DAST, Helm checks
 .github/                 CI, security, image and docs workflows; shared actions
 docs/                    architecture, operations, testing, ADRs, diagrams (sources in docs/diagrams/src)
 ```
@@ -375,6 +421,12 @@ Deliberate trade-offs today, each a candidate for a later phase:
 - **Events from before Phase 4 carry no amounts.** The read side sends them to its dead-letter
   topic after its retries rather than guess; a one-off backfill would be needed for older data.
 - **Statements use UTC months**, not the customer's time zone.
+- **On Kubernetes, fraud history is per replica.** fraud-service runs a fixed two replicas, so each
+  sees about half of a customer's transfers until history moves to a shared store.
+- **In-cluster traffic is plaintext.** Network policies limit who talks to whom; mTLS and Kafka
+  SASL/TLS are planned for Phase 6.
+- **Load numbers come from a shared CI runner.** The objectives are reachable there; the nightly
+  full profile is the trend to watch, not a capacity figure for production hardware.
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -382,7 +434,7 @@ Deliberate trade-offs today, each a candidate for a later phase:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/roadmap-dark.svg">
-  <img src="docs/diagrams/roadmap-light.svg" width="880" alt="Roadmap of six phases. Done: 1 Foundations, 2 Walking skeleton, 3 Transfer saga and 4 Read side and ML. Planned: 5 Hardening, 6 Documentation.">
+  <img src="docs/diagrams/roadmap-light.svg" width="880" alt="Roadmap of six phases. Done: 1 Foundations, 2 Walking skeleton, 3 Transfer saga, 4 Read side and ML and 5 Hardening. Planned: 6 Documentation, with mTLS, PII encryption and push notifications.">
 </picture>
 
 | Phase | Delivers | Exit gate | Status |
@@ -391,8 +443,8 @@ Deliberate trade-offs today, each a candidate for a later phase:
 | 2. Walking skeleton | OIDC BFF gateway, KYC, open an account, web app, Playwright E2E | Sign-in → KYC → account passes in CI | Done ([#9](https://github.com/seadmustafa/polyglot-bank/pull/9)) |
 | 3. Transfer saga | Double-entry journal and holds, payment saga with compensation, Rust fraud scoring over gRPC with fallback, analyst review, saga recovery, service identities, outbox relay, notification service with inbox, retry and DLQ, concurrency and chaos tests | No lost or duplicated money under failure | Done ([#14](https://github.com/seadmustafa/polyglot-bank/pull/14)) |
 | 4. Read side and ML | Insights projections, history and statements, fraud-model training and ONNX hand-over | Projections match ledger totals | Done ([#15](https://github.com/seadmustafa/polyglot-bank/pull/15)) |
-| 5. Hardening | k6 performance suite, scheduled chaos, tracing in every service, DAST and pentest report, Helm on Kubernetes, SLO dashboards | SLOs met under load | Planned |
-| 6. Documentation | C4, ER and sequence diagrams, user journeys for every service | Every service documented | Planned |
+| 5. Hardening | k6 performance suite, scheduled chaos, tracing in every service, DAST and pentest self-assessment, Helm on Kubernetes, SLO dashboards and burn-rate alerts | SLOs met under load | Done ([#27](https://github.com/seadmustafa/polyglot-bank/pull/27)) |
+| 6. Documentation | C4, ER and sequence diagrams, user journeys for every service; moved from Phase 5: push notifications (SSE), PII encryption with Vault Transit, mTLS and Kafka SASL/TLS, property-based, mutation and consumer-driven contract tests | Every service documented | Planned |
 
 No dates are promised.
 
@@ -414,6 +466,10 @@ No dates are promised.
 | [0010](docs/adr/0010-notifications-from-events.md) | Notifications from events, with an inbox, retry topics and a dead-letter topic |
 | [0011](docs/adr/0011-read-side-from-ledger-events.md) | The read side follows the ledger's events |
 | [0012](docs/adr/0012-fraud-model-onnx-hand-over.md) | A fraud model trained in Python and run in Rust through ONNX |
+| [0013](docs/adr/0013-one-trace-per-transfer.md) | One trace per transfer, across HTTP, gRPC and Kafka |
+| [0014](docs/adr/0014-slos-and-the-performance-gate.md) | SLOs with burn-rate alerts, and a performance gate that checks them under load |
+| [0015](docs/adr/0015-helm-for-the-application-tier.md) | One Helm chart for the application tier, with stateful services outside it |
+| [0016](docs/adr/0016-dast-and-security-regression-tests.md) | DAST as an authenticated customer, and security findings pinned by tests |
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -456,10 +512,11 @@ Only technology used in the repository today. Planned additions are listed in th
 ![Trivy](https://img.shields.io/badge/Trivy-1904DA?style=flat-square&logo=trivy&logoColor=white)
 ![gitleaks](https://img.shields.io/badge/gitleaks-1F2937?style=flat-square)
 ![Checkov](https://img.shields.io/badge/Checkov-1F2937?style=flat-square)
+![OWASP ZAP](https://img.shields.io/badge/OWASP_ZAP-00549E?style=flat-square)
 
 **Observability**
 ![Grafana LGTM](https://img.shields.io/badge/Grafana_LGTM-F46800?style=flat-square&logo=grafana&logoColor=white)
-![OpenTelemetry collector](https://img.shields.io/badge/OpenTelemetry_collector-425CC7?style=flat-square&logo=opentelemetry&logoColor=white)
+![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry_tracing-425CC7?style=flat-square&logo=opentelemetry&logoColor=white)
 ![Prometheus endpoints](https://img.shields.io/badge/Actuator_Prometheus-E6522C?style=flat-square&logo=prometheus&logoColor=white)
 
 **Machine learning**
@@ -475,10 +532,13 @@ Only technology used in the repository today. Planned additions are listed in th
 ![Vitest](https://img.shields.io/badge/Vitest-6E9F18?style=flat-square&logo=vitest&logoColor=white)
 ![pytest](https://img.shields.io/badge/pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
 ![Spectral](https://img.shields.io/badge/Spectral_+_buf-1F2937?style=flat-square)
+![k6](https://img.shields.io/badge/k6-7D64FF?style=flat-square&logo=k6&logoColor=white)
 
 **Delivery**
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 ![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
+![Helm](https://img.shields.io/badge/Helm-0F1689?style=flat-square&logo=helm&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-326CE5?style=flat-square&logo=kubernetes&logoColor=white)
 ![Gradle](https://img.shields.io/badge/Gradle-02303A?style=flat-square&logo=gradle&logoColor=white)
 ![uv](https://img.shields.io/badge/uv-DE5FE9?style=flat-square&logo=uv&logoColor=white)
 ![pnpm](https://img.shields.io/badge/pnpm-F69220?style=flat-square&logo=pnpm&logoColor=white)

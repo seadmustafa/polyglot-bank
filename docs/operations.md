@@ -126,3 +126,87 @@ make chaos     # needs a running stack (make up-all)
 Stops the ledger in the middle of a transfer (the saga pauses and recovery finishes it once; both
 balances are checked), and stops Kafka during a transfer (the payment completes and its
 notification arrives once Kafka is back). CI runs the same journeys on every pull request.
+
+## Traces and dashboards
+
+Grafana at <http://localhost:3000> (Compose) has the **Polyglot Bank / SLOs** and **Polyglot Bank /
+Services** dashboards. To follow one transfer, take the `trace_id` from any service's log line, or
+search Tempo in Explore:
+
+```text
+{ resource.service.name = "payment-service" && name =~ "POST /v1/transfers.*" }
+```
+
+A transfer's trace runs from the gateway through payment, fraud and ledger, then on through Kafka to
+notification-service and insights-service ([ADR 13](adr/0013-one-trace-per-transfer.md)).
+`make check-traces` checks that such a trace exists.
+
+## When an SLO alert fires
+
+The alerts and their thresholds are in [slos.md](slos.md#alerts). Every alert names its SLO.
+
+1. **Open the SLOs dashboard** and find the SLO's burn rate. A page means the month's budget goes
+   in days at this rate; a ticket means weeks.
+2. **Find where the errors or the slow requests are.** On the Services dashboard, compare requests,
+   errors and p99 per service and the calls between services. For latency, sort traces in Tempo by
+   duration and open the slowest; the widest span is usually the cause.
+3. **By SLO:**
+   - `api-availability`: look for 5xx by route on the gateway panel, then the service behind the
+     route. A spike right after a deploy is a reason to roll back first and investigate after
+     (`helm rollback` on Kubernetes).
+   - `api-latency` and `transfer-latency`: check the database spans and the ledger hold calls. A
+     saturated pool or lock waits on `account` rows show as long ledger spans.
+   - `fraud-latency`: check fraud-service CPU and replicas. The saga falls back to review above 50 ms
+     ([ADR 5](adr/0005-fraud-scorer-fallback.md)), so transfers keep flowing, but more of them wait
+     for an analyst.
+4. **When it is over**, note the budget spent. If one incident spent more than a fifth of the
+   month's budget, write a short blameless review.
+
+## Changing the outbox connectors
+
+The outbox tables carry a `traceparent` column, and the connectors copy it into a Kafka header
+(`register-outbox-connectors.sh`). Order matters when upgrading an existing installation:
+
+1. Deploy the services first, so Flyway adds the column (customer V3, ledger and payment V4).
+2. Then re-register the connectors. A connector that names a column the table does not have yet
+   fails its task.
+
+Events written before the upgrade have no trace header; consumers start a new trace for them.
+
+## Running on Kubernetes
+
+The Helm chart in [`deploy/helm/polyglot-bank`](../deploy/helm/polyglot-bank) runs the application
+tier ([ADR 15](adr/0015-helm-for-the-application-tier.md)). Before installing, the cluster needs:
+
+| Platform service | Set in values | Notes |
+| --- | --- | --- |
+| PostgreSQL with the databases and roles from [`init-databases.sh`](../platform/postgres/init-databases.sh) | `global.postgres` | TLS with `verify-full`; put the CA in a Secret and set `global.postgres.caFrom` |
+| Kafka, Kafka Connect with Debezium, Schema Registry, the topics from [`create-topics.sh`](../platform/kafka/create-topics.sh) | `global.kafka.bootstrap` | Register the outbox connectors after the services have migrated (see above) |
+| Valkey | `global.valkey.addr` | Gateway sessions |
+| Keycloak with the [realm](../platform/keycloak/realm-polyglot-bank.json) | `global.oidc` | The issuer as browsers see it, and the address pods use |
+| An SMTP relay | `global.smtp.addr` | |
+| An OpenTelemetry collector | `global.otlpEndpoint` | Load [`slo.rules.yaml`](../platform/observability/rules/slo.rules.yaml) into its Prometheus |
+| An ingress controller and a CNI that enforces NetworkPolicy | `ingress`, `networkPolicy` | |
+
+Each component reads its secrets from a Secret with the component's name:
+
+| Secret | Keys |
+| --- | --- |
+| `edge-gateway` | `oidc-client-secret`, `valkey-password`, `session-secret` |
+| `customer-service`, `ledger-service` | `db-password` |
+| `payment-service` | `db-password`, `client-secret` (Keycloak client `pb-payment`) |
+| `insights-service` | `db-password` |
+| `notification-service` | `db-password`, `client-secret` (Keycloak client `pb-notification`) |
+
+Then install with an immutable image tag, or better, the digests the Images workflow printed:
+
+```bash
+helm upgrade --install bank deploy/helm/polyglot-bank --namespace bank --create-namespace \
+  --set global.image.tag=sha-<commit> \
+  --set ingress.host=bank.example.com \
+  -f my-values.yaml
+kubectl --namespace bank rollout status deployment --timeout 5m
+```
+
+Label the namespace `pod-security.kubernetes.io/enforce=restricted`; the chart meets that standard.
+`make helm-check` lints the chart and validates its manifests locally.

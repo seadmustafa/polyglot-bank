@@ -48,7 +48,7 @@ async def _supervise(
             await consumer.start()
             await producer.start()
             log.info("consumer started", extra={"group": group, "topic": topic})
-            await ProjectionConsumer(consumer, producer, handler).run(stop)
+            await ProjectionConsumer(consumer, producer, handler, group=group).run(stop)
         except asyncio.CancelledError:
             raise
         except Exception:

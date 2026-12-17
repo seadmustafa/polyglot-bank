@@ -5,6 +5,7 @@ import io.github.seadmustafa.polyglotbank.ledger.domain.AccountStatus;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Balances;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Iban;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
+import io.github.seadmustafa.polyglotbank.ledger.observability.TraceContextCarrier;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.Currency;
@@ -21,11 +22,14 @@ public class ReservationService {
   private final JdbcClient jdbc;
   private final TransactionOperations tx;
   private final Clock clock;
+  private final TraceContextCarrier trace;
 
-  public ReservationService(JdbcClient jdbc, TransactionOperations tx, Clock clock) {
+  public ReservationService(
+      JdbcClient jdbc, TransactionOperations tx, Clock clock, TraceContextCarrier trace) {
     this.jdbc = jdbc;
     this.tx = tx;
     this.clock = clock;
+    this.trace = trace;
   }
 
   public record Reservation(UUID transferId, UUID sourceAccountId, Money amount, String status) {}
@@ -311,14 +315,16 @@ public class ReservationService {
   private void appendEvent(String type, UUID accountId, UUID transferId, String payload, Timestamp now) {
     jdbc.sql(
             """
-            INSERT INTO outbox (id, aggregatetype, aggregateid, type, payload, occurred_at)
-            VALUES (:id, 'ledger', :account, :type, CAST(:payload AS JSONB), :now)
+            INSERT INTO outbox
+                (id, aggregatetype, aggregateid, type, payload, occurred_at, traceparent)
+            VALUES (:id, 'ledger', :account, :type, CAST(:payload AS JSONB), :now, :traceparent)
             """)
         .param("id", UUID.randomUUID())
         .param("account", accountId.toString())
         .param("type", type)
         .param("payload", payload)
         .param("now", now)
+        .param("traceparent", trace.traceparent())
         .update();
   }
 

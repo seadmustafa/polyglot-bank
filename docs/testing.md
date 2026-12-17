@@ -14,10 +14,40 @@ What is tested where, and how to run it. CI runs all of it on every pull request
 | End-to-end | Browser journey: sign in, KYC, two accounts, demo money, transfer, notification and e-mails, account history and this month's statement; session and CSRF refusals | [`tests/e2e/tests/onboarding.spec.ts`](../tests/e2e/tests/onboarding.spec.ts) | `make e2e` |
 | Relay | Outbox connectors running and events reaching Kafka; nothing dead-lettered | E2E job in `ci.yml` | CI |
 | Reconciliation | Every account's booked balance and active holds in the read side equal the ledger's (Phase 4 exit gate) | [`scripts/reconcile.sh`](../scripts/reconcile.sh), E2E job | `make reconcile` |
-| Chaos | Ledger outage mid-transfer; Kafka outage during a transfer | [`tests/e2e/tests/chaos.spec.ts`](../tests/e2e/tests/chaos.spec.ts) | `make chaos` |
+| Chaos | Ledger outage mid-transfer; Kafka outage during a transfer; nightly, both under transfer load | [`tests/e2e/tests/chaos.spec.ts`](../tests/e2e/tests/chaos.spec.ts) | `make chaos` |
+| Security journeys | Authentication on every customer route, defensive headers, cookie flags and no tokens in the browser, CSRF, another customer's accounts and transfers (IDOR), hostile input, idempotency, logout | [`tests/e2e/tests/security.spec.ts`](../tests/e2e/tests/security.spec.ts) | `make e2e` |
+| Performance | k6: fraud scoring over gRPC, transfers with reads, 10,000 browser sessions; then the SLOs and a complete trace (Phase 5 exit gate) | [`tests/perf`](../tests/perf), [`performance.yml`](../.github/workflows/performance.yml) | `make perf` |
+| DAST | OWASP ZAP baseline and API scans as a signed-in customer | [`scripts/dast.sh`](../scripts/dast.sh), [`dast.yml`](../.github/workflows/dast.yml) | `make dast` |
+| Alert rules | promtool unit tests for the burn-rate alerts; rules match their generator | [`slo.rules.test.yaml`](../platform/observability/rules/slo.rules.test.yaml) | Compose job in CI |
+| Deployment | Helm lint, schemas for Kubernetes 1.30 and 1.34, Checkov, admission under the restricted Pod Security Standard | [`scripts/check-helm.sh`](../scripts/check-helm.sh) | `make helm-check` |
+| Benchmark | Where fraud scoring spends its time, per feature and model step | [`benches/scoring.rs`](../services/fraud-service/benches/scoring.rs) | `cargo bench` |
 
-**Planned:** load and stress tests with k6, a scheduled chaos suite, property-based and mutation
-tests, and consumer-driven contract tests (Phase 5).
+**Planned (Phase 6):** property-based and mutation tests, and consumer-driven contract tests.
+
+## Performance
+
+The k6 scripts in [`tests/perf`](../tests/perf) load the running stack; the SLOs, not the scripts,
+decide whether the run passed ([slos.md](slos.md)).
+
+| Script | Load | Profile `ci` (pull requests) | Profile `full` (nightly) |
+| --- | --- | --- | --- |
+| `fraud.js` | `ScoreTransfer` over gRPC at a constant rate, one call in ten a retry of a recent transfer id | 500 a second for 2 minutes | 2,000 a second for 10 minutes |
+| `transfers.js` | Signed-in customers sending transfers and reading accounts, history and transfers | 10 transfers and 30 reads a second for 3 minutes | 50 and 150 a second for 15 minutes |
+| `sessions.js` | Browser sessions signed in through the real OIDC flow, then browsing | 500 sessions | 10,000 sessions |
+
+`PROFILE=smoke` runs each for seconds, to prove a script works. Every script has thresholds of its
+own as an early warning, and writes its summary to `tests/perf/results/`.
+
+```bash
+make up-all
+make perf                       # all three, then check-slos (2 hours with PROFILE=full) and check-traces
+PROFILE=smoke make perf-fraud   # one script, quickly
+SLO_WINDOW=2h make check-slos   # judge the last two hours
+```
+
+The scripts run with a local `k6` if there is one, otherwise in the `grafana/k6` container. Sign-ins
+come from addresses in the 198.18.0.0/15 benchmarking range through `X-Forwarded-For`, so the
+gateway's per-address sign-in limit behaves as it would for real customers on separate networks.
 
 ## Running Go store tests locally
 

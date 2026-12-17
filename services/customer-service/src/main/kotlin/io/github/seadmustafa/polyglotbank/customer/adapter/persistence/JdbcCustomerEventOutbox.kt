@@ -2,6 +2,7 @@ package io.github.seadmustafa.polyglotbank.customer.adapter.persistence
 
 import io.github.seadmustafa.polyglotbank.customer.domain.CustomerEvent
 import io.github.seadmustafa.polyglotbank.customer.domain.CustomerEventOutbox
+import io.github.seadmustafa.polyglotbank.customer.observability.TraceContextCarrier
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation
@@ -18,6 +19,7 @@ import java.util.UUID
 class JdbcCustomerEventOutbox(
     private val jdbc: JdbcClient,
     private val json: JsonMapper,
+    private val trace: TraceContextCarrier,
 ) : CustomerEventOutbox {
     @Transactional(propagation = Propagation.MANDATORY)
     override fun append(events: List<CustomerEvent>) {
@@ -25,14 +27,17 @@ class JdbcCustomerEventOutbox(
             jdbc
                 .sql(
                     """
-                    INSERT INTO outbox (id, aggregatetype, aggregateid, type, payload, occurred_at)
-                    VALUES (:id, 'customer', :aggregateId, :type, CAST(:payload AS JSONB), :occurredAt)
+                    INSERT INTO outbox
+                        (id, aggregatetype, aggregateid, type, payload, occurred_at, traceparent)
+                    VALUES (:id, 'customer', :aggregateId, :type, CAST(:payload AS JSONB), :occurredAt,
+                            :traceparent)
                     """.trimIndent(),
                 ).param("id", UUID.randomUUID())
                 .param("aggregateId", event.customerId.toString())
                 .param("type", requireNotNull(event::class.simpleName))
                 .param("payload", json.writeValueAsString(payloadOf(event)))
                 .param("occurredAt", Timestamp.from(event.occurredAt))
+                .param("traceparent", trace.traceparent())
                 .update()
         }
     }

@@ -1,0 +1,11 @@
+# Polyglot Bank dashboards, provisioned into the otel-lgtm image's Grafana beside its own.
+apiVersion: 1
+
+providers:
+  - name: "Polyglot Bank"
+    type: file
+    folder: "Polyglot Bank"
+    allowUiUpdates: false
+    options:
+      path: /otel-lgtm/polyglot-bank-dashboards
+      foldersFromFilesStructure: false

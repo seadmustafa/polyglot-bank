@@ -3,5 +3,12 @@ skip-check:
   # Distroless and scratch images have no shell, so a Dockerfile HEALTHCHECK cannot run;
   # liveness and readiness are probed over HTTP by Compose and Kubernetes instead.
   - CKV_DOCKER_2
+  # The chart sets CPU requests but no CPU limits on purpose: a CFS quota throttles JVM and Go
+  # services in bursts and hurts tail latency, which our SLOs measure. Memory limits stay.
+  - CKV_K8S_11
+  # The services read their configuration, secrets included, from environment variables, as
+  # twelve-factor apps. Secrets come from a Kubernetes Secret per component (encrypted at rest),
+  # never from values, and pods run with no service account token and no shell.
+  - CKV_K8S_35
 quiet: true
 compact: true

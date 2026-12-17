@@ -131,6 +131,28 @@ in CI.
 
 ## Observability
 
-Grafana LGTM and an OpenTelemetry collector run in Compose; JVM services expose
-`/actuator/prometheus`. Exporting traces from every service and SLO dashboards are planned for
-Phase 5.
+Every service exports traces and metrics over OTLP/HTTP to the OpenTelemetry collector in Grafana
+LGTM (Compose) or to `global.otlpEndpoint` (Helm). A transfer is one trace across HTTP, gRPC and
+Kafka ([ADR 13](adr/0013-one-trace-per-transfer.md)):
+
+- **The gateway starts the trace.** A browser's `traceparent` becomes a span link, never the
+  parent, and the gateway strips trace headers before proxying.
+- **gRPC and HTTP calls** carry W3C `traceparent` set by each service's instrumentation.
+- **Events carry the trace through the outbox.** Each outbox row stores the `traceparent` of the
+  span that wrote it; Debezium copies it into a Kafka header, and notification-service and
+  insights-service continue the trace from it.
+- **Logs carry `trace_id` and `span_id`**, so Grafana links a log line to its trace and back.
+
+The four SLOs, their burn-rate alerts and the two dashboards are described in
+[slos.md](slos.md). Without `OTEL_EXPORTER_OTLP_ENDPOINT` a service exports nothing, so unit tests
+and local runs need no collector.
+
+## Deployment
+
+Compose runs the whole platform for development and CI. On Kubernetes, the Helm chart in
+[`deploy/helm/polyglot-bank`](../deploy/helm/polyglot-bank) runs the eight application components;
+Postgres, Kafka with Kafka Connect, Valkey, Keycloak, the mail relay and the telemetry stack are
+reached by address ([ADR 15](adr/0015-helm-for-the-application-tier.md)). Services keep their
+Compose names, so the images run unchanged. Network policies deny everything by default and allow
+exactly the calls in the table above: only the ingress controller reaches the web app, only the web
+app reaches the gateway, and only payment-service reaches fraud-service.

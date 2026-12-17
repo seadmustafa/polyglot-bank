@@ -22,4 +22,18 @@ replicas. A store dump must not hand an attacker working sessions or readable to
 ## Consequences
 
 A leaked Valkey snapshot is useless without the secret. Rotating `SESSION_SECRET` signs everyone
-out, which is acceptable. Phase 5 moves the secret to Vault.
+out, which is acceptable. Moving the secret to Vault is planned with the other Vault work in
+Phase 6; on Kubernetes it comes from a Secret (ADR 15).
+
+## Amendment (Phase 5): one refresh per session
+
+Keycloak rotates refresh tokens and refuses one that was already used. A page load sends several
+API calls at once, and once the access token was near expiry each of them refreshed with the same
+token; the refused ones ended the customer's session. It came up while building the session load
+test.
+
+- Within a replica, refreshes are serialised per session (a striped lock). A request that waited
+  reloads the session and uses the tokens the first one stored.
+- Across replicas, a request whose refresh is refused reloads the session for up to half a
+  second; if another replica stored new tokens in that time it uses them. Only then does a
+  refused refresh end the session, so revocation still takes effect.

@@ -44,6 +44,18 @@ management:
   info:
     env:
       enabled: false
+  # Traces and metrics leave over OTLP when OTEL_EXPORTER_OTLP_ENDPOINT is set (ADR 0013).
+  # Spring Boot reads the standard OTEL_* variables; these are the defaults they override.
+  tracing:
+    sampling:
+      # Every trace in development and the load test; lower it with OTEL_TRACES_SAMPLER_ARG.
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        # Off unless OTEL_METRICS_EXPORTER=otlp, so tests and local runs push nothing.
+        enabled: false
+        step: 15s
 
 logging:
   structured:

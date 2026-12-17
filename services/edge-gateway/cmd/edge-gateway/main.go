@@ -8,10 +8,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"time"
 
+	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/seadmustafa/polyglot-bank/libs/go-platform/httpserver"
+	"github.com/seadmustafa/polyglot-bank/libs/go-platform/telemetry"
 
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/auth"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/config"
@@ -30,15 +34,31 @@ func main() {
 	}
 }
 
-func run(logger *slog.Logger) error {
+func run(logger *slog.Logger) (err error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
 	logger = logger.With(slog.String("service", cfg.Service.Name), slog.String("version", cfg.Service.Version))
 
+	shutdownTelemetry, err := telemetry.Setup(context.Background(), telemetry.Service{Name: cfg.Service.Name, Version: cfg.Service.Version})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
+		defer cancel()
+		if flushErr := shutdownTelemetry(ctx); flushErr != nil {
+			logger.Warn("telemetry flush failed", slog.String("error", flushErr.Error()))
+		}
+	}()
+
 	valkey := redis.NewClient(&redis.Options{Addr: cfg.ValkeyAddr, Password: cfg.ValkeyPassword})
 	defer func() { _ = valkey.Close() }()
+	// Session and rate-limit calls appear as child spans; commands are recorded without values.
+	if err := redisotel.InstrumentTracing(valkey, redisotel.WithDBStatement(false)); err != nil {
+		return err
+	}
 
 	store, err := session.NewStore(session.NewValkeyKV(valkey), cfg.SessionSecret)
 	if err != nil {
@@ -53,7 +73,7 @@ func run(logger *slog.Logger) error {
 		},
 		ClientID: cfg.OIDC.ClientID, ClientSecret: cfg.OIDC.ClientSecret,
 		RedirectURL: cfg.AppBaseURL + "/auth/callback", APIAudience: cfg.OIDC.APIAudience,
-	}, nil)
+	}, &http.Client{Timeout: 5 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport)})
 
 	authHandlers := auth.New(store, provider, limiter, auth.Options{
 		AppBaseURL: cfg.AppBaseURL, IdleTTL: cfg.SessionIdleTTL,
@@ -67,12 +87,20 @@ func run(logger *slog.Logger) error {
 	}
 	api := proxy.New(proxy.Options{Routes: routes, LimitPerMin: cfg.RateLimitPerMin, TrustProxyHeaders: cfg.TrustProxyHeaders}, limiter, logger)
 
+	guarded := authHandlers.RequireSession(api.Handler())
 	srv := httpserver.New(httpserver.Info{Service: cfg.Service.Name, Version: cfg.Service.Version}, logger, httpserver.Options{
 		Routes: func(mux *http.ServeMux) {
 			authHandlers.Register(mux)
-			mux.Handle("/v1/", authHandlers.RequireSession(api.Handler()))
+			// One pattern per upstream route, so spans and the request-duration metric say which
+			// API was called ("/v1/transfers/"), not just "/v1/".
+			for _, rt := range routes {
+				mux.Handle(rt.Prefix, guarded)
+				mux.Handle(rt.Prefix+"/", guarded)
+			}
+			mux.Handle("/v1/", guarded)
 		},
-		Ready: store.Ping,
+		Ready:          store.Ping,
+		PublicEndpoint: true,
 	})
 	return httpserver.Run(context.Background(), logger, srv, cfg.HTTP)
 }

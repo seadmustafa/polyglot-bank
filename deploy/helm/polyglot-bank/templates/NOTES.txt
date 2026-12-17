@@ -1,0 +1,13 @@
+Polyglot Bank {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Images: {{ .Values.global.image.registry }}/<component>:{{ .Values.global.image.tag }}{{ with .Values.global.image.digest }} (pinned by digest){{ end }}
+{{- if .Values.ingress.enabled }}
+Public URL: http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.host }}
+{{- end }}
+
+The chart runs the application tier only. Postgres, Kafka with Kafka Connect, Valkey, Keycloak,
+the mail relay and the OpenTelemetry collector must already be reachable (see docs/operations.md,
+"Running on Kubernetes"). Each component reads its credentials from a Secret named after it.
+
+Check the rollout:
+  kubectl --namespace {{ .Release.Namespace }} get deployments -l app.kubernetes.io/instance={{ .Release.Name }}

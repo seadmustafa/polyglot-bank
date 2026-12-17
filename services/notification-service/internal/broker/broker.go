@@ -18,9 +18,16 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/events"
 )
+
+const tracerName = "github.com/seadmustafa/polyglot-bank/services/notification-service/internal/broker"
 
 // MaxAttempts counts the first try: an event is tried this often before it is dead-lettered.
 const MaxAttempts = 4
@@ -39,6 +46,8 @@ type Client interface {
 
 // Consumer applies records from one consumer group.
 type Consumer struct {
+	// Group names the consumer group in spans; it may be empty in tests.
+	Group   string
 	Client  Client
 	Handler Handler
 	Logger  *slog.Logger
@@ -47,6 +56,13 @@ type Consumer struct {
 	Backoff func(attempt int) time.Duration
 	// Sleep waits until the not-before time of a retry; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
+}
+
+func (c *Consumer) group() string {
+	if c.Group == "" {
+		return "unknown"
+	}
+	return c.Group
 }
 
 // DefaultBackoff waits 2 s, 10 s and 50 s before the three retries.
@@ -106,8 +122,30 @@ func (c *Consumer) Run(ctx context.Context) error {
 	}
 }
 
-func (c *Consumer) process(ctx context.Context, r *kgo.Record) error {
+func (c *Consumer) process(ctx context.Context, r *kgo.Record) (err error) {
 	m := toMessage(r)
+	// The producer's trace context rides in the record's traceparent header, written by the
+	// outbox relay (ADR 0013), so the transfer and its notification share one trace.
+	ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(m.Headers))
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "process "+m.SourceTopic(),
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "kafka"),
+			attribute.String("messaging.operation.type", "process"),
+			attribute.String("messaging.destination.name", r.Topic),
+			attribute.String("messaging.consumer.group.name", c.group()),
+			attribute.Int("messaging.destination.partition.id", int(r.Partition)),
+			attribute.Int64("messaging.kafka.offset", r.Offset),
+			attribute.String("messaging.message.id", m.EventID()),
+			attribute.String("pb.event.type", m.EventType()),
+		))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "event not applied")
+		}
+		span.End()
+	}()
 	attempt := 1
 	if raw := m.Headers[events.HeaderAttempt]; raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil {
@@ -121,8 +159,8 @@ func (c *Consumer) process(ctx context.Context, r *kgo.Record) error {
 			}
 		}
 	}
-	err := c.Handler.Handle(ctx, m)
-	if err == nil {
+	handleErr := c.Handler.Handle(ctx, m)
+	if handleErr == nil {
 		return nil
 	}
 	if ctx.Err() != nil {
@@ -131,16 +169,19 @@ func (c *Consumer) process(ctx context.Context, r *kgo.Record) error {
 	source := m.SourceTopic()
 	next := attempt + 1
 	target := source + ".retry"
-	if errors.Is(err, events.ErrPermanent) || next > MaxAttempts {
+	if errors.Is(handleErr, events.ErrPermanent) || next > MaxAttempts {
 		target = source + ".dlq"
 	}
-	c.Logger.Warn("event failed", "topic", source, "eventId", m.EventID(), "eventType", m.EventType(),
-		"attempt", attempt, "to", target, "error", err.Error())
+	span.RecordError(handleErr)
+	span.SetAttributes(attribute.Int("pb.event.attempt", attempt), attribute.String("pb.event.routed_to", target))
+	span.SetStatus(codes.Error, "event failed; routed to "+target)
+	c.Logger.WarnContext(ctx, "event failed", "topic", source, "eventId", m.EventID(), "eventType", m.EventType(),
+		"attempt", attempt, "to", target, "error", handleErr.Error())
 	out := &kgo.Record{Topic: target, Key: r.Key, Value: r.Value, Headers: withRetryHeaders(r.Headers, map[string]string{
 		events.HeaderAttempt:       strconv.Itoa(next),
 		events.HeaderOriginalTopic: source,
 		events.HeaderNotBefore:     c.Now().Add(c.Backoff(next)).UTC().Format(time.RFC3339Nano),
-		events.HeaderError:         truncate(err.Error(), 500),
+		events.HeaderError:         truncate(handleErr.Error(), 500),
 	})}
 	return c.Client.ProduceSync(ctx, out).FirstErr()
 }

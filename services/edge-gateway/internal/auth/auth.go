@@ -7,10 +7,12 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"hash/fnv"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/httpx"
@@ -25,6 +27,11 @@ const CSRFHeader = "X-CSRF-Token"
 const (
 	loginTTL      = 10 * time.Minute
 	refreshMargin = 30 * time.Second
+	// How long a request whose refresh was refused waits for another gateway replica that won
+	// the same refresh to save the new tokens: refreshRaceChecks looks, refreshRaceWait apart.
+	refreshRaceChecks  = 5
+	refreshRaceWait    = 100 * time.Millisecond
+	refreshLockStripes = 64
 )
 
 // Provider is the part of the OIDC client the handlers use.
@@ -54,6 +61,9 @@ type Handlers struct {
 	opts     Options
 	log      *slog.Logger
 	now      func() time.Time
+	// refreshLocks serialise token refreshes per session within this replica (striped by
+	// session id, so the set stays fixed in size).
+	refreshLocks [refreshLockStripes]sync.Mutex
 }
 
 // New wires the handlers.
@@ -259,8 +269,8 @@ func (h *Handlers) RequireSession(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if h.now().Add(refreshMargin).After(sess.AccessExpiresAt) {
-			if err := h.refresh(r.Context(), id, sess); err != nil {
+		if h.needsRefresh(sess) {
+			if sess, err = h.refreshShared(r.Context(), id); err != nil {
 				if errors.Is(err, oidc.ErrTokenRejected) {
 					_ = h.store.Delete(r.Context(), id)
 					httpx.WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", "Your session has ended; sign in again.")
@@ -275,6 +285,58 @@ func (h *Handlers) RequireSession(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(WithSession(r.Context(), id, sess)))
 	})
+}
+
+func (h *Handlers) needsRefresh(sess *session.Session) bool {
+	return h.now().Add(refreshMargin).After(sess.AccessExpiresAt)
+}
+
+// refreshShared refreshes a session's tokens so that concurrent requests on one session share a
+// single refresh. The identity provider rotates refresh tokens and refuses one that was already
+// used, so two requests that each refreshed with the same token would end the customer's
+// session: a browser loading a page fires several API calls at once, and every one of them
+// refreshes once the access token is near expiry.
+//
+// Within a replica, a lock per session makes the later requests wait, reload the session and
+// find it already refreshed. Across replicas the loser's refresh is refused; before it treats that
+// as a revoked session, it reloads the session and takes the winner's tokens if they changed.
+func (h *Handlers) refreshShared(ctx context.Context, id string) (*session.Session, error) {
+	mu := h.refreshLock(id)
+	mu.Lock()
+	defer mu.Unlock()
+
+	latest, err := h.store.Load(ctx, id)
+	if err != nil {
+		if errors.Is(err, session.ErrNotFound) {
+			return nil, oidc.ErrTokenRejected // signed out meanwhile
+		}
+		return nil, err
+	}
+	if !h.needsRefresh(latest) {
+		return latest, nil
+	}
+	used := latest.RefreshToken
+	err = h.refresh(ctx, id, latest)
+	if err == nil || !errors.Is(err, oidc.ErrTokenRejected) {
+		return latest, err
+	}
+	for range refreshRaceChecks {
+		if again, lerr := h.store.Load(ctx, id); lerr == nil && again.RefreshToken != used {
+			return again, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(refreshRaceWait):
+		}
+	}
+	return nil, err
+}
+
+func (h *Handlers) refreshLock(id string) *sync.Mutex {
+	f := fnv.New32a()
+	_, _ = f.Write([]byte(id))
+	return &h.refreshLocks[f.Sum32()%refreshLockStripes]
 }
 
 func (h *Handlers) refresh(ctx context.Context, id string, sess *session.Session) error {
