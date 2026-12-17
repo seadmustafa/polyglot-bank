@@ -520,7 +520,7 @@ Only technology used in the repository today. Planned additions are listed in th
 ![Vault](https://img.shields.io/badge/Vault-FFEC6E?style=flat-square&logo=vault&logoColor=black)
 ![OWASP ZAP](https://img.shields.io/badge/OWASP_ZAP-00549E?style=flat-square&logo=owasp&logoColor=white)
 ![CodeQL](https://img.shields.io/badge/CodeQL-2F363D?style=flat-square&logo=github&logoColor=white)
-![Semgrep](https://img.shields.io/badge/Semgrep-1B2A3A?style=flat-square&logo=semgrep&logoColor=white)
+![Semgrep](https://img.shields.io/badge/Semgrep-1B2A3A?style=flat-square)
 ![Trivy](https://img.shields.io/badge/Trivy-1904DA?style=flat-square&logo=trivy&logoColor=white)
 ![gitleaks](https://img.shields.io/badge/gitleaks-1F2937?style=flat-square)
 ![Checkov](https://img.shields.io/badge/Checkov-1F2937?style=flat-square)
