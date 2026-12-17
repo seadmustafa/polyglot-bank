@@ -22,6 +22,9 @@ outbox, CQRS and hexagonal architecture fit together in code you can run, test a
 [![Security rating](https://sonarcloud.io/api/project_badges/measure?project=seadmustafa_polyglot-bank&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=seadmustafa_polyglot-bank)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+> The CI badge covers the entire `ci.yml` workflow, including SonarQube Cloud's quality gate. Test
+> jobs can pass while the workflow still reports a failure if that gate fails.
+
 > [!NOTE]
 > **Status:** Phases 1–5 of 6 are done. You can sign in, verify your identity, open accounts, add
 > demo money and send transfers through the saga, with fraud scoring by rules and an ONNX model,
