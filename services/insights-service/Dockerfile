@@ -4,9 +4,14 @@ COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+# --no-build installs dependencies from prebuilt wheels only, so no third-party setup script runs
+# while the image is built; every locked dependency publishes a wheel for this platform.
+RUN uv sync --locked --no-dev --no-install-project --no-build
 COPY src ./src
-RUN uv sync --locked --no-dev --no-editable
+# The service itself is the one package built from source, by uv's own build backend; its wheel
+# is then installed with --no-build like everything else.
+RUN uv build --wheel --out-dir /tmp/dist \
+    && uv pip install --no-deps --no-build /tmp/dist/*.whl
 
 FROM python:3.13-slim-trixie
 # The runtime needs neither pip nor setuptools; removing them shrinks the attack surface.
