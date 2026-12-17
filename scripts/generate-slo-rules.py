@@ -11,7 +11,9 @@ H='http_server_request_duration_seconds'
 R='rpc_server_call_duration_seconds'
 slos=[
  ("api-availability",0.999,"Requests through the gateway that do not fail with a 5xx",
-  'sum(rate('+H+'_count{'+GW+', http_response_status_code=~"5.."}[W]))',
+  # "or vector(0)": with no 5xx at all there is no error series, and the ratio would be empty
+  # (read as no traffic) instead of zero.
+  '(sum(rate('+H+'_count{'+GW+', http_response_status_code=~"5.."}[W])) or vector(0))',
   'sum(rate('+H+'_count{'+GW+'}[W]))', None),
  ("api-latency",0.99,"Requests through the gateway answered within 500 ms",
   None,'sum(rate('+H+'_count{'+GW+'}[W]))','sum(rate('+H+'_bucket{'+GW+', le="0.5"}[W]))'),

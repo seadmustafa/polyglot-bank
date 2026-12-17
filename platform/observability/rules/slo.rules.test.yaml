@@ -85,6 +85,20 @@ tests:
       - alertname: SloErrorBudgetBurnSlow
         eval_time: 120m
 
+  # Traffic without a single 5xx has no error series at all; the ratio must still be zero, not
+  # missing, or the SLO gate reads it as no traffic.
+  - name: no server errors at all records zero, not nothing
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{service_name="edge-gateway", http_route="/v1/me", http_request_method="GET", http_response_status_code="200"}'
+        values: '0+600x180'
+    promql_expr_test:
+      - expr: slo:sli_error:ratio_rate30m{slo="api-availability"}
+        eval_time: 60m
+        exp_samples:
+          - labels: 'slo:sli_error:ratio_rate30m{slo="api-availability"}'
+            value: 0
+
   # Fraud scores: one in a hundred slower than 25 ms is ten times the 0.1% budget.
   - name: slow fraud scoring pages after the short window agrees
     interval: 1m

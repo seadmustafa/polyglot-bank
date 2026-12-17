@@ -19,56 +19,56 @@ groups:
           slo: api-availability
       - record: slo:sli_error:ratio_rate5m
         expr: |
-          sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[5m]))
+          (sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[5m])) or vector(0))
           /
           sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+"}[5m]))
         labels:
           slo: api-availability
       - record: slo:sli_error:ratio_rate30m
         expr: |
-          sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[30m]))
+          (sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[30m])) or vector(0))
           /
           sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+"}[30m]))
         labels:
           slo: api-availability
       - record: slo:sli_error:ratio_rate1h
         expr: |
-          sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[1h]))
+          (sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[1h])) or vector(0))
           /
           sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+"}[1h]))
         labels:
           slo: api-availability
       - record: slo:sli_error:ratio_rate2h
         expr: |
-          sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[2h]))
+          (sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[2h])) or vector(0))
           /
           sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+"}[2h]))
         labels:
           slo: api-availability
       - record: slo:sli_error:ratio_rate6h
         expr: |
-          sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[6h]))
+          (sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[6h])) or vector(0))
           /
           sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+"}[6h]))
         labels:
           slo: api-availability
       - record: slo:sli_error:ratio_rate1d
         expr: |
-          sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[1d]))
+          (sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[1d])) or vector(0))
           /
           sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+"}[1d]))
         labels:
           slo: api-availability
       - record: slo:sli_error:ratio_rate3d
         expr: |
-          sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[3d]))
+          (sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[3d])) or vector(0))
           /
           sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+"}[3d]))
         labels:
           slo: api-availability
       - record: slo:sli_error:ratio_rate30d
         expr: |
-          sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[30d]))
+          (sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+", http_response_status_code=~"5.."}[30d])) or vector(0))
           /
           sum(rate(http_server_request_duration_seconds_count{service_name="edge-gateway", http_route=~"/v1/.+"}[30d]))
         labels:

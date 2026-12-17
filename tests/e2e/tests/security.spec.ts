@@ -168,7 +168,8 @@ test('malformed and hostile input is refused as a problem without internals', as
   })
 
   await expectProblem(await post('{"sourceAccountId":'), 400)
-  for (const amount of ['-5.00', '0.00', '1e3', '1.001', 'NaN', "1.00' OR '1'='1"]) {
+  // Amounts carry up to four decimal places (the contract's Money schema), so five are refused.
+  for (const amount of ['-5.00', '0.00', '1e3', '1.00001', 'NaN', "1.00' OR '1'='1"]) {
     const res = await post(transfer(amount))
     expect([400, 422], `amount ${amount}`).toContain(res.status())
     expectNoInternals(await res.text())
