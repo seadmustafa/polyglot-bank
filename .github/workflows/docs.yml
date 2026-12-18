@@ -26,6 +26,19 @@ jobs:
       - name: Re-render and compare (standard-library Python only)
         run: python3 docs/diagrams/src/diagrams.py --check
 
+  services:
+    name: Every service documented
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A complete page per deployable
+        run: scripts/check-service-docs.sh
+      - name: Every Mermaid diagram parses
+        run: scripts/check-mermaid.sh
+
   markdown:
     name: Markdown lint
     runs-on: ubuntu-latest
