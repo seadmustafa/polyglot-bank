@@ -82,6 +82,18 @@ spec:
       ports:
         {{- toYaml $p.ports | nindent 8 }}
     {{- end }}
+    {{- if $root.Values.mesh.linkerd.enabled }}
+    {{- /* The Linkerd proxy reaches its control plane: identity (certificates), destination
+           (service discovery) and policy. */}}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $root.Values.mesh.linkerd.namespace }}
+      ports:
+        - { port: 8080, protocol: TCP }
+        - { port: 8086, protocol: TCP }
+        - { port: 8090, protocol: TCP }
+    {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

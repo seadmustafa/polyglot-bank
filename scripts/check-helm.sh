@@ -26,6 +26,21 @@ for version in $KUBE_VERSIONS; do
   kubeconform -strict -summary -kubernetes-version "$version" "$rendered"
 done
 
+# Mutual TLS (ADR 20): every Deployment is meshed, only the web app accepts unauthenticated
+# clients, and every pod may reach the mesh's control plane.
+deployments=$(grep -c '^kind: Deployment' "$rendered")
+meshed=$(grep -c 'linkerd.io/inject: enabled' "$rendered")
+authenticated=$(grep -c 'config.linkerd.io/default-inbound-policy: all-authenticated' "$rendered")
+if [ "$meshed" -ne "$deployments" ] || [ "$authenticated" -ne $((deployments - 1)) ]; then
+  echo "expected all $deployments Deployments meshed and all but the web app all-authenticated;" \
+    "got $meshed meshed, $authenticated all-authenticated" >&2
+  exit 1
+fi
+if [ "$(grep -c 'kubernetes.io/metadata.name: linkerd' "$rendered")" -lt "$deployments" ]; then
+  echo "a component's NetworkPolicy does not let its proxy reach the Linkerd control plane" >&2
+  exit 1
+fi
+
 if [ -n "${KIND_CLUSTER:-}" ]; then
   context="kind-$KIND_CLUSTER"
   kubectl --context "$context" create namespace bank --dry-run=client -o yaml \
