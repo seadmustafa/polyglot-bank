@@ -187,6 +187,7 @@ tier ([ADR 15](adr/0015-helm-for-the-application-tier.md)). Before installing, t
 | An SMTP relay | `global.smtp.addr` | |
 | An OpenTelemetry collector | `global.otlpEndpoint` | Load [`slo.rules.yaml`](../platform/observability/rules/slo.rules.yaml) into its Prometheus |
 | An ingress controller and a CNI that enforces NetworkPolicy | `ingress`, `networkPolicy` | |
+| Linkerd with its CNI plugin | `mesh.linkerd` | Mutual TLS between every pair of services ([ADR 20](adr/0020-service-mtls-with-a-mesh.md)); without it traffic between pods is plaintext |
 
 Each component reads its secrets from a Secret with the component's name:
 
