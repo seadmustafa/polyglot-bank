@@ -277,9 +277,13 @@ What is in place today, each item linked to where it lives:
 - **Scanners:** CodeQL, Semgrep, Trivy, Checkov, hadolint, dependency review, gosec, govulncheck,
   cargo-deny, bandit, pip-audit, `pnpm audit` ([`security.yml`](.github/workflows/security.yml)).
 
+- **Between services (Kubernetes):** mutual TLS from a Linkerd mesh; every pod accepts only clients
+  with a mesh identity, and NetworkPolicy still decides who may call whom
+  ([ADR 0020](docs/adr/0020-service-mtls-with-a-mesh.md)). Docker Compose stays plaintext between
+  services on its private network.
+
 **Planned (Phase 6):** PII encryption with Vault Transit (the key is created by `make init`, no
-service uses it yet), and mTLS between services with SASL/TLS on Kafka (today in-cluster traffic is
-plaintext behind network policies). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+service uses it yet), and SASL/TLS on Kafka. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -427,8 +431,8 @@ Deliberate trade-offs today, each a candidate for a later phase:
 - **Statements use UTC months**, not the customer's time zone.
 - **On Kubernetes, fraud history is per replica.** fraud-service runs a fixed two replicas, so each
   sees about half of a customer's transfers until history moves to a shared store.
-- **In-cluster traffic is plaintext.** Network policies limit who talks to whom; mTLS and Kafka
-  SASL/TLS are planned for Phase 6.
+- **Docker Compose traffic between services is plaintext.** In Kubernetes a Linkerd mesh gives
+  mutual TLS (ADR 0020); locally the services share one machine's private network.
 - **Some contract and plan items are not built yet.** Account freeze and unfreeze are in the
   OpenAPI contract but have no implementation; step-up MFA for large transfers, resolving a manual
   KYC review and an analyst screen are not built (analysts use the review API). Each service page
@@ -478,6 +482,7 @@ No dates are promised.
 | [0014](docs/adr/0014-slos-and-the-performance-gate.md) | SLOs with burn-rate alerts, and a performance gate that checks them under load |
 | [0015](docs/adr/0015-helm-for-the-application-tier.md) | One Helm chart for the application tier, with stateful services outside it |
 | [0016](docs/adr/0016-dast-and-security-regression-tests.md) | DAST as an authenticated customer, and security findings pinned by tests |
+| [0020](docs/adr/0020-service-mtls-with-a-mesh.md) | Mutual TLS between services from a service mesh |
 
 <p align="right"><a href="#top">Back to top</a></p>
 

@@ -39,6 +39,15 @@ spec:
     metadata:
       labels:
         {{- include "pb.labels" $ctx | nindent 8 }}
+      {{- if $root.Values.mesh.linkerd.enabled }}
+      annotations:
+        {{- /* A Linkerd proxy gives the pod an identity, and every connection between meshed
+               pods is mutual TLS. Only meshed (authenticated) clients get in, except where a
+               component is called from outside the mesh, such as the web app by the ingress
+               controller (ADR 20). */}}
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: {{ default "all-authenticated" $c.meshInboundPolicy }}
+      {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false

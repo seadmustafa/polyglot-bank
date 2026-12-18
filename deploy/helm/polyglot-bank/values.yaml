@@ -97,6 +97,17 @@ networkPolicy:
       to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mail } } }]
       ports: [{ port: 587, protocol: TCP }]
 
+# Mutual TLS between every pair of services, from a service mesh rather than from TLS code in six
+# languages (ADR 20). Install Linkerd first, with its CNI plugin: the CNI plugin sets up the
+# traffic redirection, so no NET_ADMIN init container is added and the namespace can keep the
+# "restricted" Pod Security Standard. Each pod then accepts only clients with a mesh identity,
+# and NetworkPolicy still decides which of them may call it.
+mesh:
+  linkerd:
+    enabled: true
+    # Where the control plane runs; the proxies' egress to it is allowed.
+    namespace: linkerd
+
 # Shared by the JVM services: size the heap from the container limit, not the node.
 jvmOptions: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
 
@@ -112,6 +123,10 @@ components:
       checkov.io/skip1: CKV_K8S_40=nginx-unprivileged runs as UID 101 by design
     port: 8080
     probes: { liveness: /healthz, readiness: /healthz }
+    # The ingress controller is not assumed to be meshed: the web app takes plain connections
+    # from it (behind TLS at the ingress), and its own calls to the gateway are mutual TLS.
+    # Set all-authenticated when the ingress controller runs in the mesh too.
+    meshInboundPolicy: all-unauthenticated
     writablePaths: [/tmp, /var/cache/nginx]
     replicas: 2
     resources:
