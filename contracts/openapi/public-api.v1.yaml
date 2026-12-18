@@ -722,6 +722,58 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/notifications/stream:
+    get:
+      tags: [Notifications]
+      operationId: streamNotifications
+      summary: Push new notifications as server-sent events
+      description: |
+        Keeps the connection open and sends an event for each new notification of the signed-in
+        customer, as soon as it is stored. Open it with the browser's EventSource; it reconnects by
+        itself when the server ends the stream (every few minutes) or the network drops.
+
+        Events:
+        - `ready`: the stream is open. Reload the list once: nothing before this point is pushed.
+        - `notification`: a new notification; `data` is a `Notification` and `id` its id.
+        - `resync`: some events may have been missed; reload the list.
+
+        A comment line is sent every 15 seconds so that proxies keep the connection open. The
+        stream is a hint; `GET /v1/notifications` is the record. A customer may hold a few streams
+        (browser tabs) at once; one more is refused with `429`.
+      responses:
+        "200":
+          description: The event stream.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                maxLength: 65536
+                pattern: "^[^\\r]*$"
+                description: Server-sent events as described above, lines ending in LF.
+              example: |
+                retry: 3000
+                event: ready
+                data: {}
+
+                id: 7d3c6f0e-4b8a-4c51-9d2e-0f1a2b3c4d5e
+                event: notification
+                data: {"notificationId":"7d3c6f0e-4b8a-4c51-9d2e-0f1a2b3c4d5e","kind":"TransferCompleted","title":"Transfer sent","body":"You sent 20.00 TRY to •••• 0002.","transferId":"33333333-3333-4333-8333-333333333333","createdAt":"2026-12-15T10:00:00Z"}
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503":
+          description: Notifications are temporarily unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/fraud/reviews:
     get:
       tags: [Fraud review]

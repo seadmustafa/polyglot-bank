@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"bufio"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -8,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/auth"
 	"github.com/seadmustafa/polyglot-bank/services/edge-gateway/internal/ratelimit"
@@ -134,5 +137,61 @@ func TestSecurityHeadersAreSentOnce(t *testing.T) {
 	}
 	if rec.Header().Get("Content-Type") != "application/json" {
 		t.Error("ordinary upstream headers must pass through")
+	}
+}
+
+// A server-sent events response must pass through as it is written and outlive the server's
+// WriteTimeout, which ends every other response.
+func TestStreamsFlowThroughPastTheWriteTimeout(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		rc := http.NewResponseController(w)
+		for i := range 3 {
+			_, _ = fmt.Fprintf(w, "event: tick\ndata: %d\n\n", i)
+			_ = rc.Flush()
+			time.Sleep(150 * time.Millisecond)
+		}
+	}))
+	defer up.Close()
+	u, _ := url.Parse(up.URL)
+	p := New(Options{
+		Routes:      []Route{{Prefix: "/v1/notifications", Upstream: u}},
+		LimitPerMin: 10, Streams: []string{"/v1/notifications/stream"},
+	}, ratelimit.NewMemory(), slog.New(slog.NewJSONHandler(io.Discard, nil)))
+
+	gw := httptest.NewUnstartedServer(withSession(p.Handler()))
+	gw.Config.WriteTimeout = 200 * time.Millisecond
+	gw.Start()
+	defer gw.Close()
+
+	start := time.Now()
+	res, err := http.Get(gw.URL + "/v1/notifications/stream") //nolint:noctx // test
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	first, err := bufio.NewReader(res.Body).ReadString('\n')
+	if err != nil || first != "event: tick\n" {
+		t.Fatalf("first line %q, %v", first, err)
+	}
+	if waited := time.Since(start); waited > 300*time.Millisecond {
+		t.Fatalf("first event took %v: the stream was buffered", waited)
+	}
+	rest, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatalf("stream cut after %v: %v", time.Since(start), err)
+	}
+	if !strings.Contains(string(rest), "data: 2") {
+		t.Fatalf("stream ended early: %q", rest)
+	}
+
+	// The same path is an ordinary request for anything but GET, and other paths keep the
+	// server's timeout.
+	if p.isStream("/v1/notifications") || !p.isStream("/v1/notifications/stream") {
+		t.Fatal("only the exact stream path streams")
 	}
 }

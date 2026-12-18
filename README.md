@@ -161,7 +161,7 @@ One language per workload, each chosen for a property we intend to measure
 | ledger-service | Java | Mature transactions, row locks and exact `BigDecimal` money | [`Money.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Money.java), [`Iban.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Iban.java), [`ReservationService.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/application/ReservationService.java) (row locks; concurrent holds never overdraw) |
 | payment-service | Java | Saga state and its outbox row commit in one local transaction | [`TransferService.java`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/application/TransferService.java) |
 | fraud-service | Rust | On every transfer, so tail latency matters: no GC pauses, memory safety | [`fraud.proto`](contracts/proto/polyglotbank/fraud/v1/fraud.proto), [`lib.rs`](services/fraud-service/src/lib.rs); p99.9 under 25 ms at 2,000 scores a second ([`fraud.js`](tests/perf/fraud.js), [`scoring.rs`](services/fraud-service/benches/scoring.rs)) |
-| notification-service | Go | Concurrent consumers, dispatcher and API in one small static binary | [`broker.go`](services/notification-service/internal/broker/broker.go), [`mailer.go`](services/notification-service/internal/mailer/mailer.go); push (SSE) **Planned (Phase 6)** |
+| notification-service | Go | Concurrent consumers, dispatcher and API in one small static binary | [`broker.go`](services/notification-service/internal/broker/broker.go), [`mailer.go`](services/notification-service/internal/mailer/mailer.go), push over SSE in [`push`](services/notification-service/internal/push) |
 | insights-service | Python | Aggregation, reporting and ML tooling live in this ecosystem | [`read_model.py`](services/insights-service/src/insights_service/read_model.py) (running balances and statements in SQL); model training in [`ml/fraud-model`](ml/fraud-model) |
 | web-app | TypeScript | A client generated from OpenAPI catches contract drift at compile time | [`schema.d.ts`](apps/web-app/src/api/schema.d.ts) and the drift check in [`ci.yml`](.github/workflows/ci.yml) |
 
@@ -478,6 +478,7 @@ No dates are promised.
 | [0014](docs/adr/0014-slos-and-the-performance-gate.md) | SLOs with burn-rate alerts, and a performance gate that checks them under load |
 | [0015](docs/adr/0015-helm-for-the-application-tier.md) | One Helm chart for the application tier, with stateful services outside it |
 | [0016](docs/adr/0016-dast-and-security-regression-tests.md) | DAST as an authenticated customer, and security findings pinned by tests |
+| [0017](docs/adr/0017-push-notifications-over-sse.md) | Push notifications over server-sent events, fanned out with PostgreSQL LISTEN/NOTIFY |
 
 <p align="right"><a href="#top">Back to top</a></p>
 

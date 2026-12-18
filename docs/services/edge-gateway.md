@@ -14,6 +14,8 @@ Go · port 8080 · [source](../../services/edge-gateway)
 - Rate-limits sign-in by client IP and API calls by session.
 - Routes `/v1/*` to the owning service with the customer's access token as a bearer token, and
   starts the trace every downstream span joins.
+- Passes the notification stream (server-sent events) through as it is written, for up to five
+  minutes instead of the 15-second write timeout of every other response.
 
 ## Interfaces
 
@@ -30,7 +32,7 @@ Go · port 8080 · [source](../../services/edge-gateway)
 | `/v1/me` | [customer-service](customer-service.md) |
 | `/v1/accounts` | [ledger-service](ledger-service.md) |
 | `/v1/transfers`, `/v1/fraud/reviews` | [payment-service](payment-service.md) |
-| `/v1/notifications` | [notification-service](notification-service.md) |
+| `/v1/notifications`, `/v1/notifications/stream` | [notification-service](notification-service.md) |
 | `/v1/transactions`, `/v1/statements` | [insights-service](insights-service.md) |
 
 The public contract is [`public-api.v1.yaml`](../../contracts/openapi/public-api.v1.yaml).
