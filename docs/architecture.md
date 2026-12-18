@@ -1,7 +1,9 @@
 # Architecture
 
 The short version of how Polyglot Bank fits together, kept next to the code. Decisions and their
-reasons are in the [ADRs](adr); diagrams are in the [README](../README.md#architecture).
+reasons are in the [ADRs](adr); diagrams are in the [README](../README.md#architecture). Each
+service has its own page in [services](services/README.md), with its data model and flows, and the
+journeys across services are in [journeys.md](journeys.md).
 
 ## Services
 
