@@ -11,6 +11,9 @@ Kotlin, Spring Boot · port 8081 · [source](../../services/customer-service)
   manual review and one that is rejected for a selfie mismatch.
 - Answers "is this customer approved?" for other services, which relay the customer's token
   ([ADR 7](../adr/0007-kyc-check-by-token-relay.md)).
+- Encrypts the e-mail address and display name with Vault Transit before storing them, and
+  decrypts them after reading; the key never leaves Vault
+  ([ADR 18](../adr/0018-pii-encryption-with-vault-transit.md)).
 - Gives notification-service a customer's e-mail address through an internal endpoint that only
   the `customer-contact` service role may call ([ADR 10](../adr/0010-notifications-from-events.md)).
 
@@ -22,6 +25,7 @@ Kotlin, Spring Boot · port 8081 · [source](../../services/customer-service)
 | Offers | `POST /v1/me/kyc` | Customer |
 | Offers | `GET /internal/v1/customers/{customerId}/contact` | notification-service, role `customer-contact` |
 | Publishes | `customer.events`: `CustomerRegistered`, `KycApproved`, `KycRejected` | Through the outbox and Debezium |
+| Uses | Vault `transit/encrypt/pii`, `transit/decrypt/pii` | AppRole `customer-service`, allowed those two paths only |
 
 Event schemas are in [`contracts/avro/customer`](../../contracts/avro/customer).
 
@@ -32,8 +36,8 @@ erDiagram
     customers {
         uuid id PK
         varchar subject UK "Keycloak subject"
-        varchar email "PII"
-        varchar display_name "PII"
+        varchar email "Vault ciphertext"
+        varchar display_name "Vault ciphertext"
         varchar kyc_status "AWAITING_DOCUMENTS, IN_REVIEW, APPROVED, REJECTED"
         boolean kyc_manual_review
         varchar kyc_rejection_reason "set only when REJECTED"
@@ -53,7 +57,9 @@ erDiagram
     customers ||--o{ outbox : "state change writes"
 ```
 
-The outbox row is written in the same transaction as the change it announces; Debezium reads it
+`email` and `display_name` hold `vault:v1:…` ciphertexts; a copy of the table reveals no names
+or addresses. Rows written before encryption are encrypted at start-up by `PiiBackfill`. The
+outbox row is written in the same transaction as the change it announces; Debezium reads it
 from the `outbox_publication` publication ([ADR 4](../adr/0004-outbox-relay-with-debezium.md)).
 
 ## Flows
@@ -82,6 +88,7 @@ The onboarding journey across services is in [journeys.md](../journeys.md#onboar
 | Kafka or Debezium down | Writes succeed; events wait in the outbox and are published when the relay is back |
 | KYC submitted twice | The second submission is refused with `409` once a decision exists |
 | Internal endpoint without the role | `403`; customers cannot reach `/internal` through the gateway |
+| Vault down or refusing the token | `503`; the service signs in again once, and never stores PII in the clear instead |
 
 ## Run and test
 
@@ -89,5 +96,8 @@ The onboarding journey across services is in [journeys.md](../journeys.md#onboar
 cd services/customer-service && ./gradlew test
 ```
 
-Tests use Testcontainers PostgreSQL for the repository and the outbox, and ArchUnit keeps the
+Tests use Testcontainers PostgreSQL and a real Vault prepared by the platform's own
+[`init-transit.sh`](../../platform/vault/init-transit.sh): they check that only ciphertexts reach
+the table and that the backfill encrypts older rows. The Vault conversation (sign-in, re-sign-in
+after a refusal, failing closed) is tested against a scripted server, and ArchUnit keeps the
 domain free of Spring and adapter imports.
