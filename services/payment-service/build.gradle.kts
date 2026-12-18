@@ -1,3 +1,7 @@
+// gRPC and protobuf move together: generated code needs a protobuf runtime at least as new as protoc.
+val grpcVersion = "1.86.0"
+val protobufVersion = "4.37.0"
+
 plugins {
     java
     id("com.google.protobuf") version "0.9.5"
@@ -15,11 +19,11 @@ sourceSets {
 
 protobuf {
     protoc {
-        artifact = "com.google.protobuf:protoc:4.33.0"
+        artifact = "com.google.protobuf:protoc:$protobufVersion"
     }
     plugins {
         create("grpc") {
-            artifact = "io.grpc:protoc-gen-grpc-java:1.75.0"
+            artifact = "io.grpc:protoc-gen-grpc-java:$grpcVersion"
         }
     }
     generateProtoTasks {
@@ -42,15 +46,16 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
     implementation("org.flywaydb:flyway-database-postgresql")
-    implementation("io.grpc:grpc-netty-shaded:1.75.0")
-    implementation("io.grpc:grpc-protobuf:1.75.0")
-    implementation("io.grpc:grpc-stub:1.75.0")
+    implementation("io.grpc:grpc-netty-shaded:$grpcVersion")
+    implementation("io.grpc:grpc-protobuf:$grpcVersion")
+    implementation("io.grpc:grpc-stub:$grpcVersion")
+    implementation("com.google.protobuf:protobuf-java:$protobufVersion")
     compileOnly("javax.annotation:javax.annotation-api:1.3.2")
     runtimeOnly("org.postgresql:postgresql")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
     constraints {
-        // gRPC pulls Guava 33.6.0, which has CVE-2026-102554 (denial of service); 33.7.2 fixes it.
-        implementation("com.google.guava:guava:33.7.2-jre")
+        // gRPC pulls an older Guava with CVE-2026-102554 (denial of service); 33.7.2+ fixes it.
+        implementation("com.google.guava:guava:33.8.0-jre")
     }
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
