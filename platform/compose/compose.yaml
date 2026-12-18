@@ -162,7 +162,7 @@ services:
       retries: 30
 
   kafka-connect-init:
-    image: curlimages/curl:8.14.1
+    image: curlimages/curl:8.24.0
     depends_on:
       kafka-connect: { condition: service_healthy }
     entrypoint: ["/bin/sh", "/scripts/register-outbox-connectors.sh"]
