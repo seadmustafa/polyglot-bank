@@ -33,7 +33,11 @@ global:
     sslmode: verify-full
     caFrom: ""
   kafka:
+    # A SASL_SSL listener. Each client signs in as a user named after it (notification-service,
+    # insights-service) with the kafka-password of its Secret, and trusts the CA in the Secret
+    # named here (key ca.crt). Its ACLs are in platform/kafka/create-topics.sh (ADR 19).
     bootstrap: kafka-bootstrap.kafka.svc:9092
+    caFrom: kafka-ca
   valkey:
     addr: valkey.data.svc:6379
   smtp:

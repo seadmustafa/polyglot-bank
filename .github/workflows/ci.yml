@@ -448,7 +448,7 @@ jobs:
         run: |
           for topic in customer.events ledger.events payment.events; do
             count=$($COMPOSE exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
-              --bootstrap-server kafka:9092 --topic "$topic" --from-beginning \
+              --bootstrap-server kafka:9092 --consumer.config /tmp/admin.properties --topic "$topic" --from-beginning \
               --timeout-ms 15000 2>/dev/null | wc -l)
             echo "$topic: $count event(s)"
             [ "$count" -gt 0 ] || { echo "no events on $topic"; exit 1; }

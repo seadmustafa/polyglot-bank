@@ -21,6 +21,7 @@ Go · port 8086 · [source](../../services/notification-service)
 | Consumes and produces | `<topic>.retry`, `<topic>.dlq` | Back-off of 2 s, 10 s and 50 s, dead letter after four attempts |
 | Uses | `GET /internal/v1/customers/{id}/contact` on customer-service | Client-credentials token |
 | Uses | SMTP | Mailpit locally |
+| Uses | Kafka as user `notification-service` | SASL/PLAIN over TLS; ACLs allow only its topics and `notification-` groups ([ADR 19](../adr/0019-kafka-sasl-ssl-and-acls.md)) |
 
 | Event | Notification |
 | --- | --- |

@@ -274,11 +274,13 @@ What is in place today, each item linked to where it lives:
   an internal review and not an independent test.
 - **Secrets:** generated into a git-ignored `.env` by [`generate-env.sh`](scripts/generate-env.sh);
   gitleaks scans the full history on every push.
+- **Kafka:** every listener is SASL_SSL; each client signs in as its own user and ACLs give it only
+  its own topics and groups ([ADR 0019](docs/adr/0019-kafka-sasl-ssl-and-acls.md)).
 - **Scanners:** CodeQL, Semgrep, Trivy, Checkov, hadolint, dependency review, gosec, govulncheck,
   cargo-deny, bandit, pip-audit, `pnpm audit` ([`security.yml`](.github/workflows/security.yml)).
 
 **Planned (Phase 6):** PII encryption with Vault Transit (the key is created by `make init`, no
-service uses it yet), and mTLS between services with SASL/TLS on Kafka (today in-cluster traffic is
+service uses it yet), and mTLS between services (today service-to-service HTTP and gRPC are
 plaintext behind network policies). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
@@ -427,8 +429,9 @@ Deliberate trade-offs today, each a candidate for a later phase:
 - **Statements use UTC months**, not the customer's time zone.
 - **On Kubernetes, fraud history is per replica.** fraud-service runs a fixed two replicas, so each
   sees about half of a customer's transfers until history moves to a shared store.
-- **In-cluster traffic is plaintext.** Network policies limit who talks to whom; mTLS and Kafka
-  SASL/TLS are planned for Phase 6.
+- **Service-to-service HTTP and gRPC are plaintext.** Network policies limit who talks to whom;
+  Kafka traffic is TLS with per-client users (ADR 0019), and mTLS between services is planned for
+  Phase 6.
 - **Some contract and plan items are not built yet.** Account freeze and unfreeze are in the
   OpenAPI contract but have no implementation; step-up MFA for large transfers, resolving a manual
   KYC review and an analyst screen are not built (analysts use the review API). Each service page
@@ -478,6 +481,7 @@ No dates are promised.
 | [0014](docs/adr/0014-slos-and-the-performance-gate.md) | SLOs with burn-rate alerts, and a performance gate that checks them under load |
 | [0015](docs/adr/0015-helm-for-the-application-tier.md) | One Helm chart for the application tier, with stateful services outside it |
 | [0016](docs/adr/0016-dast-and-security-regression-tests.md) | DAST as an authenticated customer, and security findings pinned by tests |
+| [0019](docs/adr/0019-kafka-sasl-ssl-and-acls.md) | Kafka over TLS with a user and ACLs per client |
 
 <p align="right"><a href="#top">Back to top</a></p>
 
