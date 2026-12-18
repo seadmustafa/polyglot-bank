@@ -61,6 +61,9 @@ func Serve(ctx context.Context, w http.ResponseWriter, sub *Subscription, opts S
 		if err := rc.SetWriteDeadline(now().Add(opts.WriteTimeout)); err != nil {
 			return fmt.Errorf("stream needs per-write deadlines: %w", err)
 		}
+		// The body is text/event-stream with nosniff set, never HTML: every frame is either a
+		// fixed string or JSON from encoding/json, whose output contains no raw newline.
+		// nosemgrep: go.lang.security.audit.xss.no-io-writestring-to-responsewriter.no-io-writestring-to-responsewriter
 		if _, err := io.WriteString(w, frame); err != nil {
 			return err
 		}
