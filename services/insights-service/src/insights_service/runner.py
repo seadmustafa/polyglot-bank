@@ -4,8 +4,10 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from aiokafka.helpers import create_ssl_context
 
 from insights_service.broker import (
     DLQ_TOPIC,
@@ -22,10 +24,31 @@ log = logging.getLogger(__name__)
 RESTART_DELAY_SECONDS = 5.0
 
 
+def security(settings: Settings) -> dict[str, Any]:
+    """Client arguments for TLS and SASL/PLAIN, or none for a plaintext broker (ADR 19)."""
+    username = settings.kafka_sasl_username
+    password = settings.kafka_sasl_password.get_secret_value()
+    if not username:
+        if password or settings.kafka_ca_file:
+            raise ValueError("KAFKA_SASL_USERNAME is required with a password or CA")
+        return {}
+    if not password or not settings.kafka_ca_file:
+        # A password must never travel over plaintext.
+        raise ValueError("SASL needs KAFKA_SASL_PASSWORD and KAFKA_CA_FILE (TLS)")
+    return {
+        "security_protocol": "SASL_SSL",
+        "sasl_mechanism": "PLAIN",
+        "sasl_plain_username": username,
+        "sasl_plain_password": password,
+        "ssl_context": create_ssl_context(cafile=settings.kafka_ca_file),
+    }
+
+
 def _consumer(settings: Settings, group: str, topic: str) -> AIOKafkaConsumer:
     return AIOKafkaConsumer(
         topic,
         bootstrap_servers=settings.kafka_bootstrap,
+        **security(settings),
         group_id=group,
         enable_auto_commit=False,
         # A new group starts from the oldest event retained, so the read model can be rebuilt.
@@ -42,7 +65,10 @@ async def _supervise(
     while not stop.is_set():
         consumer = _consumer(settings, group, topic)
         producer = AIOKafkaProducer(
-            bootstrap_servers=settings.kafka_bootstrap, acks="all", enable_idempotence=True
+            bootstrap_servers=settings.kafka_bootstrap,
+            acks="all",
+            enable_idempotence=True,
+            **security(settings),
         )
         try:
             await consumer.start()
@@ -86,7 +112,9 @@ async def start_consumers(settings: Settings, handler: Handler) -> Callable[[], 
 async def replay(settings: Settings) -> int:
     """Send every dead letter of ledger.events to its retry topic once."""
     consumer = _consumer(settings, f"{settings.consumer_group}-dlq-replay", DLQ_TOPIC)
-    producer = AIOKafkaProducer(bootstrap_servers=settings.kafka_bootstrap, acks="all")
+    producer = AIOKafkaProducer(
+        bootstrap_servers=settings.kafka_bootstrap, acks="all", **security(settings)
+    )
     await consumer.start()
     await producer.start()
     try:

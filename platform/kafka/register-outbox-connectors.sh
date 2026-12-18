@@ -8,7 +8,6 @@ register() {
   database="$2"
   topic_prefix="$3"
   slot="$4"
-  schema_topic="$5"
 
   curl --fail --silent --show-error \
     --request PUT \
@@ -30,8 +29,6 @@ register() {
   "publication.autocreate.mode": "disabled",
   "snapshot.mode": "no_data",
   "table.include.list": "public.outbox",
-  "schema.history.internal.kafka.bootstrap.servers": "kafka:9092",
-  "schema.history.internal.kafka.topic": "$schema_topic",
   "key.converter": "org.apache.kafka.connect.storage.StringConverter",
   "value.converter": "org.apache.kafka.connect.json.JsonConverter",
   "value.converter.schemas.enable": "false",
@@ -51,6 +48,6 @@ JSON
 
 : "${DEBEZIUM_DB_PASSWORD:?DEBEZIUM_DB_PASSWORD is required}"
 
-register polyglot-customer-outbox customer_db polyglot-customer customer_outbox_slot schema-history.customer
-register polyglot-ledger-outbox ledger_db polyglot-ledger ledger_outbox_slot schema-history.ledger
-register polyglot-payment-outbox payment_db polyglot-payment payment_outbox_slot schema-history.payment
+register polyglot-customer-outbox customer_db polyglot-customer customer_outbox_slot
+register polyglot-ledger-outbox ledger_db polyglot-ledger ledger_outbox_slot
+register polyglot-payment-outbox payment_db polyglot-payment payment_outbox_slot
