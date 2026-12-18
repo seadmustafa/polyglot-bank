@@ -60,6 +60,9 @@ zap_options=(
   -config "globalexcludeurl.url_list.url(0).regex=^https?://[^/]+/auth/(login|logout|callback).*$"
   -config "globalexcludeurl.url_list.url(0).enabled=true"
   -config "globalexcludeurl.url_list.url(0).description=sign-in and sign-out"
+  -config "globalexcludeurl.url_list.url(1).regex=^https?://[^/]+/v1/notifications/stream.*$"
+  -config "globalexcludeurl.url_list.url(1).enabled=true"
+  -config "globalexcludeurl.url_list.url(1).description=push stream: one response lasts minutes"
   -config "scanner.maxScanDurationInMins=$MAX_MINUTES"
   -config "scanner.maxRuleDurationInMins=3"
 )
@@ -67,13 +70,16 @@ zap_options=(
 # The OpenAPI import sends one request to every operation before the active scan starts, and
 # ZAP's URL exclusions do not apply to that import. So the scanner gets a copy of the contract
 # without the sign-in, callback and sign-out operations: a POST to /auth/logout during the import
-# would end the scan's session, and everything after it would only attack the sign-in wall.
+# would end the scan's session, and everything after it would only attack the sign-in wall. The
+# push stream is left out too: each response stays open for minutes and would stall the scanner.
+# Its authentication is the same session check as every /v1 path (security.spec.ts).
 awk '
   /^  \/auth\/(login|callback|logout):/ { skip = 1; next }
+  /^  \/v1\/notifications\/stream:/ { skip = 1; next }
   skip && (/^  \// || /^[^ #]/) { skip = 0 }
   !skip
 ' contracts/openapi/public-api.v1.yaml >"$OUT/api.yaml"
-if grep -qE '^  /auth/(login|callback|logout):' "$OUT/api.yaml" || ! grep -q '^  /v1/transfers:' "$OUT/api.yaml"; then
+if grep -qE '^  /(auth/(login|callback|logout)|v1/notifications/stream):' "$OUT/api.yaml" || ! grep -q '^  /v1/transfers:' "$OUT/api.yaml"; then
   echo "could not prepare the scanner's copy of the API contract" >&2
   exit 1
 fi

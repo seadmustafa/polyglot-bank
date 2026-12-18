@@ -1,4 +1,5 @@
-// Package api serves GET /v1/notifications: the signed-in customer's latest notifications.
+// Package api serves GET /v1/notifications, the signed-in customer's latest notifications, and
+// GET /v1/notifications/stream, which pushes new ones as server-sent events.
 //
 // The gateway relays the customer's access token. The service does not validate it itself: it
 // asks customer-service for /v1/me with the same token (as the ledger does, ADR 0007), so only a
@@ -9,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/seadmustafa/polyglot-bank/libs/go-platform/httpserver"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/notify"
+	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/push"
 )
 
 // ErrUnauthorized means customer-service did not accept the token.
@@ -35,11 +38,62 @@ type Lister interface {
 type Handler struct {
 	Customers Customers
 	Store     Lister
+	// Hub and Stream serve the push stream; without a Hub the stream answers 404.
+	Hub    *push.Hub
+	Stream push.StreamOptions
+	Logger *slog.Logger
 }
 
 // Routes registers the API on mux.
 func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/notifications", h.list)
+	mux.HandleFunc("GET /v1/notifications/stream", h.stream)
+}
+
+// customer resolves the caller or writes the problem and returns false.
+func (h *Handler) customer(w http.ResponseWriter, r *http.Request) (string, bool) {
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Bearer ") {
+		httpserver.WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", "Sign in to see notifications.")
+		return "", false
+	}
+	customerID, err := h.Customers.CustomerID(r.Context(), auth)
+	if errors.Is(err, ErrUnauthorized) {
+		httpserver.WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", "Sign in to see notifications.")
+		return "", false
+	}
+	if err != nil {
+		httpserver.WriteProblem(w, r, http.StatusServiceUnavailable, "Service Unavailable", "Notifications are unavailable; try again shortly.")
+		return "", false
+	}
+	return customerID, true
+}
+
+// stream pushes the caller's new notifications until the client leaves or the stream's
+// lifetime ends; see package push for the event types.
+func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
+	if h.Hub == nil {
+		httpserver.WriteProblem(w, r, http.StatusNotFound, "Not Found", "Push is not enabled.")
+		return
+	}
+	customerID, ok := h.customer(w, r)
+	if !ok {
+		return
+	}
+	sub, err := h.Hub.Subscribe(customerID)
+	if errors.Is(err, push.ErrTooManyStreams) {
+		w.Header().Set("Retry-After", "30")
+		httpserver.WriteProblem(w, r, http.StatusTooManyRequests, "Too Many Requests", "Too many open notification streams; close a tab and retry.")
+		return
+	}
+	if err != nil {
+		httpserver.WriteProblem(w, r, http.StatusServiceUnavailable, "Service Unavailable", "Notifications are unavailable; try again shortly.")
+		return
+	}
+	defer sub.Close()
+	if err := push.Serve(r.Context(), w, sub, h.Stream, time.Now); err != nil && h.Logger != nil {
+		h.Logger.InfoContext(r.Context(), "notification stream ended", slog.String("reason", err.Error()))
+	}
 }
 
 type item struct {
@@ -61,18 +115,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, "Bearer ") {
-		httpserver.WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", "Sign in to see notifications.")
-		return
-	}
-	customerID, err := h.Customers.CustomerID(r.Context(), auth)
-	if errors.Is(err, ErrUnauthorized) {
-		httpserver.WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", "Sign in to see notifications.")
-		return
-	}
-	if err != nil {
-		httpserver.WriteProblem(w, r, http.StatusServiceUnavailable, "Service Unavailable", "Notifications are unavailable; try again shortly.")
+	customerID, ok := h.customer(w, r)
+	if !ok {
 		return
 	}
 	list, err := h.Store.List(r.Context(), customerID, limit)

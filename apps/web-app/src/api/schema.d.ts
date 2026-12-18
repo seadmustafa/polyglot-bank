@@ -349,6 +349,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/notifications/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Push new notifications as server-sent events
+         * @description Keeps the connection open and sends an event for each new notification of the signed-in
+         *     customer, as soon as it is stored. Open it with the browser's EventSource; it reconnects by
+         *     itself when the server ends the stream (every few minutes) or the network drops.
+         *
+         *     Events:
+         *     - `ready`: the stream is open. Reload the list once: nothing before this point is pushed.
+         *     - `notification`: a new notification; `data` is a `Notification` and `id` its id.
+         *     - `resync`: some events may have been missed; reload the list.
+         *
+         *     A comment line is sent every 15 seconds so that proxies keep the connection open. The
+         *     stream is a hint; `GET /v1/notifications` is the record. A customer may hold a few streams
+         *     (browser tabs) at once; one more is refused with `429`.
+         */
+        get: operations["streamNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/fraud/reviews": {
         parameters: {
             query?: never;
@@ -1314,6 +1345,53 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["Notification"][];
                     };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            /** @description Notifications are temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    streamNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event stream. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "RateLimit-Limit": components["headers"]["RateLimitLimit"];
+                    "RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
+                    "RateLimit-Reset": components["headers"]["RateLimitReset"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example retry: 3000
+                     *     event: ready
+                     *     data: {}
+                     *
+                     *     id: 7d3c6f0e-4b8a-4c51-9d2e-0f1a2b3c4d5e
+                     *     event: notification
+                     *     data: {"notificationId":"7d3c6f0e-4b8a-4c51-9d2e-0f1a2b3c4d5e","kind":"TransferCompleted","title":"Transfer sent","body":"You sent 20.00 TRY to •••• 0002.","transferId":"33333333-3333-4333-8333-333333333333","createdAt":"2026-12-15T10:00:00Z"}
+                     */
+                    "text/event-stream": string;
                 };
             };
             400: components["responses"]["BadRequest"];
