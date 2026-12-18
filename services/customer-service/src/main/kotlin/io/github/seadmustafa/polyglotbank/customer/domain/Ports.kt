@@ -24,3 +24,19 @@ interface CustomerEventOutbox {
 fun interface KycVerifier {
     fun verify(submission: KycSubmission): KycDecision
 }
+
+/**
+ * Encrypts personal data before it is stored and decrypts it after it is read, so a copy of the
+ * database (a backup, a replica, a leaked dump) holds no readable PII. Values travel in batches:
+ * one call per row, not per field.
+ */
+interface PiiCipher {
+    /** Returns one ciphertext per plaintext, in order. */
+    fun encrypt(plaintexts: List<String>): List<String>
+
+    /** Returns one plaintext per ciphertext, in order. */
+    fun decrypt(ciphertexts: List<String>): List<String>
+
+    /** Whether a stored value is a ciphertext of this cipher (rows written before encryption are not). */
+    fun isCiphertext(value: String): Boolean
+}

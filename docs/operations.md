@@ -185,6 +185,7 @@ tier ([ADR 15](adr/0015-helm-for-the-application-tier.md)). Before installing, t
 | Valkey | `global.valkey.addr` | Gateway sessions |
 | Keycloak with the [realm](../platform/keycloak/realm-polyglot-bank.json) | `global.oidc` | The issuer as browsers see it, and the address pods use |
 | An SMTP relay | `global.smtp.addr` | |
+| HashiCorp Vault with the Transit engine, key `pii` and AppRole `customer-service` (as [`init-transit.sh`](../platform/vault/init-transit.sh) sets up) | `global.vault.addr` | Encrypts customer PII; use auto-unseal, never a stored unseal key |
 | An OpenTelemetry collector | `global.otlpEndpoint` | Load [`slo.rules.yaml`](../platform/observability/rules/slo.rules.yaml) into its Prometheus |
 | An ingress controller and a CNI that enforces NetworkPolicy | `ingress`, `networkPolicy` | |
 
@@ -193,7 +194,8 @@ Each component reads its secrets from a Secret with the component's name:
 | Secret | Keys |
 | --- | --- |
 | `edge-gateway` | `oidc-client-secret`, `valkey-password`, `session-secret` |
-| `customer-service`, `ledger-service` | `db-password` |
+| `customer-service` | `db-password`, `vault-role-id`, `vault-secret-id` (AppRole `customer-service`, ADR 18) |
+| `ledger-service` | `db-password` |
 | `payment-service` | `db-password`, `client-secret` (Keycloak client `pb-payment`) |
 | `insights-service` | `db-password` |
 | `notification-service` | `db-password`, `client-secret` (Keycloak client `pb-notification`) |

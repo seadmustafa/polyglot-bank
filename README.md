@@ -274,11 +274,13 @@ What is in place today, each item linked to where it lives:
   an internal review and not an independent test.
 - **Secrets:** generated into a git-ignored `.env` by [`generate-env.sh`](scripts/generate-env.sh);
   gitleaks scans the full history on every push.
+- **PII at rest:** customer e-mail and name are stored as Vault Transit ciphertexts; the key never
+  leaves Vault and customer-service may only encrypt and decrypt with it
+  ([ADR 0018](docs/adr/0018-pii-encryption-with-vault-transit.md)).
 - **Scanners:** CodeQL, Semgrep, Trivy, Checkov, hadolint, dependency review, gosec, govulncheck,
   cargo-deny, bandit, pip-audit, `pnpm audit` ([`security.yml`](.github/workflows/security.yml)).
 
-**Planned (Phase 6):** PII encryption with Vault Transit (the key is created by `make init`, no
-service uses it yet), and mTLS between services with SASL/TLS on Kafka (today in-cluster traffic is
+**Planned (Phase 6):** mTLS between services with SASL/TLS on Kafka (today in-cluster traffic is
 plaintext behind network policies). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
@@ -478,6 +480,7 @@ No dates are promised.
 | [0014](docs/adr/0014-slos-and-the-performance-gate.md) | SLOs with burn-rate alerts, and a performance gate that checks them under load |
 | [0015](docs/adr/0015-helm-for-the-application-tier.md) | One Helm chart for the application tier, with stateful services outside it |
 | [0016](docs/adr/0016-dast-and-security-regression-tests.md) | DAST as an authenticated customer, and security findings pinned by tests |
+| [0018](docs/adr/0018-pii-encryption-with-vault-transit.md) | Customer PII encrypted with Vault Transit |
 
 <p align="right"><a href="#top">Back to top</a></p>
 

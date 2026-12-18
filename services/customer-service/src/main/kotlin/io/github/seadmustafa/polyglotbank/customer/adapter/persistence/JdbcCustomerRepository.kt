@@ -3,6 +3,7 @@ package io.github.seadmustafa.polyglotbank.customer.adapter.persistence
 import io.github.seadmustafa.polyglotbank.customer.domain.Customer
 import io.github.seadmustafa.polyglotbank.customer.domain.CustomerRepository
 import io.github.seadmustafa.polyglotbank.customer.domain.KycStatus
+import io.github.seadmustafa.polyglotbank.customer.domain.PiiCipher
 import io.github.seadmustafa.polyglotbank.customer.domain.RejectionReason
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -12,10 +13,17 @@ import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
 
-/** Plain SQL through JdbcClient: every statement is visible and reviewable. */
+/**
+ * Plain SQL through JdbcClient: every statement is visible and reviewable.
+ *
+ * Email and display name are encrypted with [PiiCipher] before they are written and decrypted
+ * after they are read; the table only ever holds their ciphertexts (rows from before encryption
+ * are encrypted at start-up by [PiiBackfill], and read as they are until then).
+ */
 @Repository
 class JdbcCustomerRepository(
     private val jdbc: JdbcClient,
+    private val cipher: PiiCipher,
 ) : CustomerRepository {
     override fun findBySubject(subject: String): Customer? =
         jdbc
@@ -46,6 +54,9 @@ class JdbcCustomerRepository(
     override fun insertIfAbsent(customer: Customer): Boolean {
         val status = KycColumns.of(customer.kycStatus)
         val now = Timestamp.from(customer.createdAt)
+        val pii = cipher.encrypt(listOfNotNull(customer.displayName, customer.email))
+        val displayName = pii[0]
+        val email = if (customer.email == null) null else pii[1]
         return jdbc
             .sql(
                 """
@@ -56,8 +67,8 @@ class JdbcCustomerRepository(
                 """.trimIndent(),
             ).param("id", customer.id)
             .param("subject", customer.subject)
-            .param("email", customer.email)
-            .param("displayName", customer.displayName)
+            .param("email", email)
+            .param("displayName", displayName)
             .param("status", status.status)
             .param("manual", status.manualReview)
             .param("reason", status.rejectionReason)
@@ -84,12 +95,14 @@ class JdbcCustomerRepository(
             .update() == 1
     }
 
-    private fun map(rs: ResultSet): Customer =
-        Customer(
+    private fun map(rs: ResultSet): Customer {
+        val stored = listOfNotNull(rs.getString("display_name"), rs.getString("email"))
+        val plain = reveal(stored)
+        return Customer(
             id = rs.getObject("id", UUID::class.java),
             subject = rs.getString("subject"),
-            email = rs.getString("email"),
-            displayName = rs.getString("display_name"),
+            email = plain.getOrNull(1),
+            displayName = plain[0],
             kycStatus =
                 KycColumns.toStatus(
                     rs.getString("kyc_status"),
@@ -99,6 +112,14 @@ class JdbcCustomerRepository(
             createdAt = rs.getTimestamp("created_at").toInstant(),
             version = rs.getLong("version"),
         )
+    }
+
+    /** Decrypts the ciphertexts among [values] in one call; legacy plaintext passes through. */
+    private fun reveal(values: List<String>): List<String> {
+        val encrypted = values.filter(cipher::isCiphertext)
+        val decrypted = cipher.decrypt(encrypted).iterator()
+        return values.map { if (cipher.isCiphertext(it)) decrypted.next() else it }
+    }
 }
 
 /** How a KYC status is stored in three columns. */
