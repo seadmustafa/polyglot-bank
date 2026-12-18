@@ -141,7 +141,9 @@ repository builds a small bank end to end so those gaps can be shown, tested and
 | [notification-service](services/notification-service) | Go | 8086 | Done | Notifications from Kafka events: inbox, e-mail, in-app feed (`notification_db`) |
 | [insights-service](services/insights-service) | Python, FastAPI | 8085 | Done | Read side: history and statements projected from `ledger.events` (`insights_db`) |
 
-More detail: [architecture](docs/architecture.md) (communication, events, identities, failure
+More detail: [a page per service](docs/services/README.md) (C4 context and container diagrams, data
+model, interfaces, flows and failure behaviour), [user journeys](docs/journeys.md) for the three
+personas, [architecture](docs/architecture.md) (communication, events, identities, failure
 handling), [operations guide](docs/operations.md) (running, health, dead letters, stuck transfers)
 and [testing](docs/testing.md).
 
@@ -272,11 +274,13 @@ What is in place today, each item linked to where it lives:
   an internal review and not an independent test.
 - **Secrets:** generated into a git-ignored `.env` by [`generate-env.sh`](scripts/generate-env.sh);
   gitleaks scans the full history on every push.
+- **PII at rest:** customer e-mail and name are stored as Vault Transit ciphertexts; the key never
+  leaves Vault and customer-service may only encrypt and decrypt with it
+  ([ADR 0018](docs/adr/0018-pii-encryption-with-vault-transit.md)).
 - **Scanners:** CodeQL, Semgrep, Trivy, Checkov, hadolint, dependency review, gosec, govulncheck,
   cargo-deny, bandit, pip-audit, `pnpm audit` ([`security.yml`](.github/workflows/security.yml)).
 
-**Planned (Phase 6):** PII encryption with Vault Transit (the key is created by `make init`, no
-service uses it yet), and mTLS between services with SASL/TLS on Kafka (today in-cluster traffic is
+**Planned (Phase 6):** mTLS between services with SASL/TLS on Kafka (today in-cluster traffic is
 plaintext behind network policies). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
@@ -396,7 +400,7 @@ tests/e2e/               Playwright journeys, chaos and security
 tests/perf/              k6 load tests (fraud gRPC, transfers, 10,000 sessions)
 scripts/                 secrets, reconciliation, SLO and trace checks, DAST, Helm checks
 .github/                 CI, security, image and docs workflows; shared actions
-docs/                    architecture, operations, testing, ADRs, diagrams (sources in docs/diagrams/src)
+docs/                    service pages, journeys, architecture, operations, testing, ADRs, diagrams
 ```
 
 **Reading guide.** Follow one request from the browser to the database:
@@ -427,6 +431,10 @@ Deliberate trade-offs today, each a candidate for a later phase:
   sees about half of a customer's transfers until history moves to a shared store.
 - **In-cluster traffic is plaintext.** Network policies limit who talks to whom; mTLS and Kafka
   SASL/TLS are planned for Phase 6.
+- **Some contract and plan items are not built yet.** Account freeze and unfreeze are in the
+  OpenAPI contract but have no implementation; step-up MFA for large transfers, resolving a manual
+  KYC review and an analyst screen are not built (analysts use the review API). Each service page
+  under [docs/services](docs/services/README.md) lists what its service does not do.
 - **Load numbers come from a shared CI runner.** The objectives are reachable there; the nightly
   full profile is the trend to watch, not a capacity figure for production hardware.
 
@@ -472,6 +480,7 @@ No dates are promised.
 | [0014](docs/adr/0014-slos-and-the-performance-gate.md) | SLOs with burn-rate alerts, and a performance gate that checks them under load |
 | [0015](docs/adr/0015-helm-for-the-application-tier.md) | One Helm chart for the application tier, with stateful services outside it |
 | [0016](docs/adr/0016-dast-and-security-regression-tests.md) | DAST as an authenticated customer, and security findings pinned by tests |
+| [0018](docs/adr/0018-pii-encryption-with-vault-transit.md) | Customer PII encrypted with Vault Transit |
 
 <p align="right"><a href="#top">Back to top</a></p>
 

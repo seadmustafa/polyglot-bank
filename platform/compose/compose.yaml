@@ -209,16 +209,24 @@ services:
   vault:
     <<: *restart
     image: hashicorp/vault:2.2.2
-    command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200"]
-    cap_add: [IPC_LOCK]
+    # A real server with file storage, not -dev: the PII key must survive a restart, or every
+    # encrypted customer becomes unreadable. server.sh initialises and unseals it (ADR 18).
+    user: vault
+    entrypoint: ["/bin/sh", "/vault/scripts/server.sh"]
     environment:
-      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN:?run make env}
+      VAULT_ADMIN_TOKEN: ${VAULT_ADMIN_TOKEN:?run make env}
+      SKIP_SETCAP: "true"
+    volumes:
+      - vault-data:/vault/file
+      - ../vault/vault.hcl:/vault/config/vault.hcl:ro
+      - ../vault/server.sh:/vault/scripts/server.sh:ro
     ports: ["127.0.0.1:8200:8200"]
     healthcheck:
+      # Healthy only once unsealed.
       test: ["CMD-SHELL", "VAULT_ADDR=http://127.0.0.1:8200 vault status >/dev/null"]
       interval: 5s
       timeout: 3s
-      retries: 20
+      retries: 30
 
   vault-init:
     image: hashicorp/vault:2.2.2
@@ -227,7 +235,9 @@ services:
     entrypoint: ["/bin/sh", "/scripts/init-transit.sh"]
     environment:
       VAULT_ADDR: http://vault:8200
-      VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN}
+      VAULT_TOKEN: ${VAULT_ADMIN_TOKEN:?run make env}
+      CUSTOMER_VAULT_ROLE_ID: ${CUSTOMER_VAULT_ROLE_ID:?run make env}
+      CUSTOMER_VAULT_SECRET_ID: ${CUSTOMER_VAULT_SECRET_ID:?run make env}
     volumes:
       - ../vault/init-transit.sh:/scripts/init-transit.sh:ro
     restart: "no"
@@ -288,6 +298,8 @@ services:
     build: { context: ../.., dockerfile: services/customer-service/Dockerfile }
     depends_on:
       postgres: { condition: service_healthy }
+      # The PII key and this service's AppRole must exist before it reads or writes a customer.
+      vault-init: { condition: service_completed_successfully }
     environment:
       <<: *app-env
       PORT: "8081"
@@ -296,6 +308,9 @@ services:
       DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
       OIDC_ISSUER: http://localhost:8180/realms/polyglot-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/polyglot-bank/protocol/openid-connect/certs
+      VAULT_ADDR: http://vault:8200
+      VAULT_ROLE_ID: ${CUSTOMER_VAULT_ROLE_ID:?run make env}
+      VAULT_SECRET_ID: ${CUSTOMER_VAULT_SECRET_ID:?run make env}
     ports: ["127.0.0.1:8081:8081"]
 
   payment-service:
@@ -393,3 +408,4 @@ volumes:
   postgres-data:
   valkey-data:
   kafka-data:
+  vault-data:
