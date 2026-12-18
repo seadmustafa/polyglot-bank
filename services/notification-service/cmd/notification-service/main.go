@@ -28,6 +28,7 @@ import (
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/contacts"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/mailer"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/notify"
+	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/push"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/servicetoken"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/store"
 )
@@ -61,6 +62,8 @@ type config struct {
 	clientSecret  string
 	mailInterval  time.Duration
 	consumerGroup string
+	// streamsPerCustomer caps a customer's open push streams on one replica.
+	streamsPerCustomer int
 }
 
 func load() (config, error) {
@@ -69,6 +72,10 @@ func load() (config, error) {
 		return config{}, err
 	}
 	interval, err := envconfig.Duration("MAIL_INTERVAL", 2*time.Second)
+	if err != nil {
+		return config{}, err
+	}
+	streams, err := envconfig.Int("STREAMS_PER_CUSTOMER", 5)
 	if err != nil {
 		return config{}, err
 	}
@@ -84,6 +91,8 @@ func load() (config, error) {
 		clientSecret:  envconfig.String("PB_NOTIFICATION_CLIENT_SECRET", ""),
 		mailInterval:  interval,
 		consumerGroup: envconfig.String("CONSUMER_GROUP", "notification-service"),
+
+		streamsPerCustomer: streams,
 	}
 	if c.databaseURL == "" {
 		return config{}, errors.New("DATABASE_URL is required")
@@ -137,7 +146,20 @@ func run(logger *slog.Logger) error {
 	}
 	go dispatcher.Run(ctx, cfg.mailInterval)
 
-	routes := &api.Handler{Customers: &api.CustomerService{BaseURL: cfg.customerURL, HTTP: client}, Store: db}
+	// New notifications reach the browsers listening on any replica through PostgreSQL
+	// LISTEN/NOTIFY (package push).
+	listener, err := push.NewPQListener(cfg.databaseURL, logger)
+	if err != nil {
+		return fmt.Errorf("notification listener: %w", err)
+	}
+	defer func() { _ = listener.Close() }()
+	hub := push.NewHub(cfg.streamsPerCustomer, 32)
+	go push.Listen(ctx, listener.Notify, hub, db, logger)
+
+	routes := &api.Handler{
+		Customers: &api.CustomerService{BaseURL: cfg.customerURL, HTTP: client}, Store: db,
+		Hub: hub, Stream: push.DefaultStreamOptions, Logger: logger,
+	}
 	srv := httpserver.New(httpserver.Info{Service: svc.Name, Version: svc.Version}, logger,
 		httpserver.Options{Routes: routes.Routes, Ready: db.Ping})
 	return httpserver.Run(ctx, logger, srv, cfg.http)

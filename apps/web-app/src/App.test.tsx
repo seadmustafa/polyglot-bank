@@ -425,6 +425,63 @@ describe('notifications', () => {
     expect(list).toHaveTextContent('You sent 20.00 TRY to •••• 0002.')
   }, 10000)
 
+  it('reloads on pushed events instead of polling while the stream is live', async () => {
+    /** Stands in for the browser's EventSource; the test fires the server's events. */
+    class FakeEventSource {
+      static last: FakeEventSource | undefined
+      readonly listeners = new Map<string, ((event: MessageEvent<string>) => void)[]>()
+      onerror: (() => void) | null = null
+      closed = false
+      constructor(readonly url: string) {
+        FakeEventSource.last = this
+      }
+      addEventListener(type: string, listener: (event: MessageEvent<string>) => void) {
+        this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
+      }
+      emit(type: string, data = '{}') {
+        for (const listener of this.listeners.get(type) ?? []) listener(new MessageEvent(type, { data }))
+      }
+      close() {
+        this.closed = true
+      }
+    }
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const { state, fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
+    const notificationReads = () =>
+      state.requests.filter((r) => new URL(r.url).pathname === '/v1/notifications').length
+    const { unmount } = render(<App fetchImpl={fetchImpl} />)
+    expect(await screen.findByText('Nothing new. Messages about your transfers appear here.')).toBeInTheDocument()
+    await waitFor(() => expect(FakeEventSource.last?.url).toBe('/v1/notifications/stream'))
+    const stream = FakeEventSource.last
+    if (!stream) throw new Error('no stream opened')
+
+    stream.emit('ready')
+    await waitFor(() => expect(notificationReads()).toBe(2)) // first load, then the reload on ready
+    await new Promise((resolve) => setTimeout(resolve, 6000)) // past the 5 s poll: no polling while live
+    expect(notificationReads()).toBe(2)
+
+    state.notifications.push({
+      notificationId: '44444444-4444-4444-8444-444444444444',
+      kind: 'TransferCompleted',
+      title: 'Transfer sent',
+      body: 'You sent 20.00 TRY to •••• 0002.',
+      transferId: '33333333-3333-4333-8333-333333333333',
+      createdAt: '2026-12-15T10:00:00Z',
+    })
+    const accountReads = () =>
+      state.requests.filter((r) => new URL(r.url).pathname === '/v1/accounts' && r.method === 'GET').length
+    const accountReadsBefore = accountReads()
+    stream.emit('notification', JSON.stringify(state.notifications[0]))
+    const list = await screen.findByRole('list', { name: 'Latest notifications' })
+    expect(list).toHaveTextContent('Transfer sent')
+    // A transfer's notification also reloads the balances it changed.
+    await waitFor(() => expect(accountReads()).toBeGreaterThan(accountReadsBefore))
+
+    unmount()
+    expect(stream.closed).toBe(true)
+    vi.unstubAllGlobals()
+  }, 15000)
+
   it('shows when notifications cannot load', async () => {
     const { fetchImpl } = fakeGateway({ authenticated: true, kycStatus: 'APPROVED' })
     const failing = vi.fn(async (input: RequestInfo | URL) => {

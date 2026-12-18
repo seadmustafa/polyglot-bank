@@ -6,12 +6,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/notify"
+	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/push"
 )
 
 // These tests need a PostgreSQL database: NOTIFICATION_TEST_DSN points at an empty one (CI
@@ -157,5 +160,56 @@ func TestOpenFails(t *testing.T) {
 	defer cancel()
 	if _, err := Open(ctx, "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"); err == nil {
 		t.Fatal("expected a connection error")
+	}
+}
+
+func TestCommittedNotificationsAreAnnouncedAndRolledBackOnesAreNot(t *testing.T) {
+	p := open(t)
+	ctx := context.Background()
+	listener, err := push.NewPQListener(os.Getenv("NOTIFICATION_TEST_DSN"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	customer := uuid()
+	rolledBack := notify.Notification{ID: uuid(), CustomerID: customer, Kind: "KycApproved", Title: "t", Body: "b", CreatedAt: time.Now()}
+	_, err = p.Process(ctx, "evt-"+uuid(), "customer.events", "KycApproved", func(tx notify.Tx) error {
+		if err := tx.AddNotification(ctx, rolledBack); err != nil {
+			return err
+		}
+		return errors.New("handler failed after writing")
+	})
+	if err == nil {
+		t.Fatal("expected the handler error")
+	}
+	kept := notify.Notification{ID: uuid(), CustomerID: customer, Kind: "KycApproved", Title: "Identity verified",
+		Body: "b", TransferID: "", CreatedAt: time.Now()}
+	if _, err := p.Process(ctx, "evt-"+uuid(), "customer.events", "KycApproved", func(tx notify.Tx) error {
+		return tx.AddNotification(ctx, kept)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case n := <-listener.Notify:
+		if n == nil || n.Extra != push.Payload(customer, kept.ID) {
+			t.Fatalf("payload = %+v, want only the committed notification", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no notification announced")
+	}
+	select {
+	case n := <-listener.Notify:
+		t.Fatalf("unexpected second announcement %+v", n)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	got, found, err := p.Get(ctx, kept.ID)
+	if err != nil || !found || got.CustomerID != customer || got.Title != "Identity verified" {
+		t.Fatalf("Get = %+v %v %v", got, found, err)
+	}
+	if _, found, err := p.Get(ctx, rolledBack.ID); err != nil || found {
+		t.Fatalf("rolled-back notification: found=%v err=%v", found, err)
 	}
 }

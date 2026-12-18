@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useApi } from './ApiContext'
 import type { Account, Currency, TransferRequest } from './client'
 
@@ -87,8 +87,11 @@ export function useTransfers(enabled: boolean) {
   })
 }
 
-/** The customer's notifications. They come from Kafka events, so the list refreshes on its own. */
-export function useNotifications(enabled: boolean) {
+/**
+ * The customer's notifications. While the push stream is live they reload only when it says so;
+ * otherwise (no stream support, or the stream is reconnecting) they poll.
+ */
+export function useNotifications(enabled: boolean, live = false) {
   const { api } = useApi()
   return useQuery({
     queryKey: ['notifications'],
@@ -98,8 +101,56 @@ export function useNotifications(enabled: boolean) {
       if (error || !data) throw error ?? new Error('No notifications response')
       return data.items
     },
-    refetchInterval: 5000,
+    refetchInterval: live ? false : 5000,
   })
+}
+
+/** The path of the server-sent events stream of new notifications, through the gateway. */
+export const NOTIFICATION_STREAM = '/v1/notifications/stream'
+
+/**
+ * Listens to the push stream of new notifications while enabled and returns whether it is
+ * connected. Every event makes the affected lists reload; the stream carries no state of its own:
+ *
+ * - `ready` and `resync`: reload the notifications (anything before the stream, or missed).
+ * - `notification`: reload the notifications and, for a transfer, the money views it changed.
+ *
+ * The browser's EventSource reconnects by itself, with the session cookie, after the server
+ * ends the stream (every few minutes) or the network drops.
+ */
+export function useNotificationStream(enabled: boolean): boolean {
+  const queryClient = useQueryClient()
+  const [live, setLive] = useState(false)
+  useEffect(() => {
+    if (!enabled || typeof EventSource === 'undefined') return
+    const source = new EventSource(NOTIFICATION_STREAM)
+    const reloadNotifications = () => void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+    source.addEventListener('ready', () => {
+      setLive(true)
+      reloadNotifications()
+    })
+    source.addEventListener('resync', reloadNotifications)
+    source.addEventListener('notification', (event) => {
+      reloadNotifications()
+      let transferId: unknown
+      try {
+        transferId = (JSON.parse((event as MessageEvent<string>).data) as { transferId?: unknown }).transferId
+      } catch {
+        transferId = undefined
+      }
+      if (typeof transferId === 'string') {
+        for (const key of ['transfers', 'accounts', 'history', 'statement']) {
+          void queryClient.invalidateQueries({ queryKey: [key] })
+        }
+      }
+    })
+    source.onerror = () => setLive(false)
+    return () => {
+      source.close()
+      setLive(false)
+    }
+  }, [enabled, queryClient])
+  return live
 }
 
 /**

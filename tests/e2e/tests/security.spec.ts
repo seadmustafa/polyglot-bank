@@ -70,7 +70,7 @@ async function expectProblem(res: APIResponse, status: number): Promise<void> {
 }
 
 test('the API refuses anonymous callers with a problem, not data', async ({ request }) => {
-  for (const path of ['/v1/me', '/v1/accounts', '/v1/transfers', '/v1/transactions']) {
+  for (const path of ['/v1/me', '/v1/accounts', '/v1/transfers', '/v1/transactions', '/v1/notifications/stream']) {
     await expectProblem(await request.get(path), 401)
   }
 })

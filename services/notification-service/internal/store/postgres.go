@@ -15,6 +15,7 @@ import (
 	_ "github.com/lib/pq"
 
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/notify"
+	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/push"
 )
 
 //go:embed migrations/*.sql
@@ -150,11 +151,28 @@ func (t pgTx) AddNotification(ctx context.Context, n notify.Notification) error 
 	if n.TransferID != "" {
 		transferID = n.TransferID
 	}
-	_, err := t.tx.ExecContext(ctx,
+	if _, err := t.tx.ExecContext(ctx,
 		`INSERT INTO notifications (id, customer_id, kind, title, body, transfer_id, created_at, next_attempt_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
-		n.ID, n.CustomerID, n.Kind, n.Title, n.Body, transferID, n.CreatedAt)
+		n.ID, n.CustomerID, n.Kind, n.Title, n.Body, transferID, n.CreatedAt); err != nil {
+		return err
+	}
+	// Delivered to every listening replica only if and when this transaction commits.
+	_, err := t.tx.ExecContext(ctx, `SELECT pg_notify($1, $2)`, push.Channel, push.Payload(n.CustomerID, n.ID))
 	return err
+}
+
+// Get returns one notification by id.
+func (p *Postgres) Get(ctx context.Context, id string) (notify.Notification, bool, error) {
+	n := notify.Notification{ID: id}
+	err := p.db.QueryRowContext(ctx,
+		`SELECT customer_id, kind, title, body, COALESCE(transfer_id::text, ''), created_at
+		 FROM notifications WHERE id = $1`, id).
+		Scan(&n.CustomerID, &n.Kind, &n.Title, &n.Body, &n.TransferID, &n.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return n, false, nil
+	}
+	return n, err == nil, err
 }
 
 // List returns a customer's latest notifications, newest first.

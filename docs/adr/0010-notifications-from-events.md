@@ -1,6 +1,6 @@
 # 10. Notifications from events, with an inbox, retry topics and a dead-letter topic
 
-- Status: Accepted
+- Status: Accepted; the in-app list is pushed instead of polled since [ADR 17](0017-push-notifications-over-sse.md)
 - Date: 2026-12-15
 
 ## Context

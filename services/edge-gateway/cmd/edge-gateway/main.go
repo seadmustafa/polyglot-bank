@@ -85,7 +85,10 @@ func run(logger *slog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	api := proxy.New(proxy.Options{Routes: routes, LimitPerMin: cfg.RateLimitPerMin, TrustProxyHeaders: cfg.TrustProxyHeaders}, limiter, logger)
+	api := proxy.New(proxy.Options{
+		Routes: routes, LimitPerMin: cfg.RateLimitPerMin, TrustProxyHeaders: cfg.TrustProxyHeaders,
+		Streams: []string{"/v1/notifications/stream"},
+	}, limiter, logger)
 
 	guarded := authHandlers.RequireSession(api.Handler())
 	srv := httpserver.New(httpserver.Info{Service: cfg.Service.Name, Version: cfg.Service.Version}, logger, httpserver.Options{
