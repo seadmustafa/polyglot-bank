@@ -54,11 +54,12 @@ class MoneyAndIbanPropertiesTest {
     String iban = Iban.turkish(accountNumber).value();
     assertThat(iban).hasSize(26).startsWith("TR").contains(Iban.BANK_CODE);
     assertThat(Iban.isValid(iban)).isTrue();
-    // ISO 7064 mod 97 detects every single-character substitution.
-    Random random = new Random(accountNumber);
-    int position = 2 + random.nextInt(iban.length() - 2);
+    // ISO 7064 mod 97 detects every single-character substitution. Position and replacement
+    // digit are derived from the account number, so each case mistypes a different place.
+    int position = 2 + (int) Math.floorMod(accountNumber, (long) (iban.length() - 2));
     char original = iban.charAt(position);
-    char typo = (char) ('0' + (original - '0' + 1 + random.nextInt(9)) % 10);
+    int shift = 1 + (int) Math.floorMod(accountNumber / 24, 9L);
+    char typo = (char) ('0' + (original - '0' + shift) % 10);
     String mistyped = iban.substring(0, position) + typo + iban.substring(position + 1);
     assertThat(Iban.isValid(mistyped)).as("%s mistyped as %s", iban, mistyped).isFalse();
   }
