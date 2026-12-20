@@ -274,6 +274,9 @@ What is in place today, each item linked to where it lives:
   an internal review and not an independent test.
 - **Secrets:** generated into a git-ignored `.env` by [`generate-env.sh`](scripts/generate-env.sh);
   gitleaks scans the full history on every push.
+- **PII at rest:** customer e-mail and name are stored as Vault Transit ciphertexts; the key never
+  leaves Vault and customer-service may only encrypt and decrypt with it
+  ([ADR 0018](docs/adr/0018-pii-encryption-with-vault-transit.md)).
 - **Scanners:** CodeQL, Semgrep, Trivy, Checkov, hadolint, dependency review, gosec, govulncheck,
   cargo-deny, bandit, pip-audit, `pnpm audit` ([`security.yml`](.github/workflows/security.yml)).
 
@@ -282,8 +285,7 @@ What is in place today, each item linked to where it lives:
   ([ADR 0020](docs/adr/0020-service-mtls-with-a-mesh.md)). Docker Compose stays plaintext between
   services on its private network.
 
-**Planned (Phase 6):** PII encryption with Vault Transit (the key is created by `make init`, no
-service uses it yet), and SASL/TLS on Kafka. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+**Planned (Phase 6):** SASL/TLS on Kafka. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -483,6 +485,7 @@ No dates are promised.
 | [0015](docs/adr/0015-helm-for-the-application-tier.md) | One Helm chart for the application tier, with stateful services outside it |
 | [0016](docs/adr/0016-dast-and-security-regression-tests.md) | DAST as an authenticated customer, and security findings pinned by tests |
 | [0017](docs/adr/0017-push-notifications-over-sse.md) | Push notifications over server-sent events, fanned out with PostgreSQL LISTEN/NOTIFY |
+| [0018](docs/adr/0018-pii-encryption-with-vault-transit.md) | Customer PII encrypted with Vault Transit |
 | [0020](docs/adr/0020-service-mtls-with-a-mesh.md) | Mutual TLS between services from a service mesh |
 
 <p align="right"><a href="#top">Back to top</a></p>

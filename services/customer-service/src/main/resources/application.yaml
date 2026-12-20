@@ -65,3 +65,11 @@ logging:
 polyglot-bank:
   kyc:
     provider: stub
+  pii:
+    # Email and display name are encrypted with Vault Transit (ADR 18). The service signs in with
+    # AppRole; make env generates the ids and vault-init registers them.
+    vault:
+      address: ${VAULT_ADDR:http://localhost:8200}
+      key: ${VAULT_TRANSIT_KEY:pii}
+      role-id: ${VAULT_ROLE_ID:}
+      secret-id: ${VAULT_SECRET_ID:}

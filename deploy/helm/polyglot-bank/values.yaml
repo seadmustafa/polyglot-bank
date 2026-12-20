@@ -38,6 +38,10 @@ global:
     addr: valkey.data.svc:6379
   smtp:
     addr: smtp.mail.svc:587
+  # Vault, for Transit encryption of customer PII (ADR 18). customer-service signs in with
+  # AppRole: its Secret carries vault-role-id and vault-secret-id.
+  vault:
+    addr: https://vault.vault.svc:8200
   # OTLP/HTTP endpoint of the cluster's OpenTelemetry collector.
   otlpEndpoint: http://otel-collector.observability.svc:4318
 
@@ -96,6 +100,9 @@ networkPolicy:
     smtp:
       to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mail } } }]
       ports: [{ port: 587, protocol: TCP }]
+    vault:
+      to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } } }]
+      ports: [{ port: 8200, protocol: TCP }]
 
 # Mutual TLS between every pair of services, from a service mesh rather than from TLS code in six
 # languages (ADR 20). Install Linkerd first, with its CNI plugin: the CNI plugin sets up the
@@ -198,9 +205,12 @@ components:
       DB_USERNAME: customer_svc
       OIDC_ISSUER: "{{ .Values.global.oidc.issuer }}"
       OIDC_JWKS_URI: "{{ .Values.global.oidc.internalBase }}/protocol/openid-connect/certs"
+      VAULT_ADDR: "{{ .Values.global.vault.addr }}"
     fromSecret:
       - { env: DB_PASSWORD, item: db-password }
-    platform: [dns, postgres, identity, telemetry]
+      - { env: VAULT_ROLE_ID, item: vault-role-id }
+      - { env: VAULT_SECRET_ID, item: vault-secret-id }
+    platform: [dns, postgres, identity, telemetry, vault]
 
   ledger-service:
     enabled: true
