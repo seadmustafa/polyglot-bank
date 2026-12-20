@@ -50,7 +50,9 @@ def test_months_tile_time_without_gaps_or_overlaps(year: int, month: int) -> Non
 def test_entry_ids_are_stable_and_distinct(event_id: str, account: UUID, other: UUID) -> None:
     # A replayed event must book onto the same row (idempotence), while the two legs of a
     # transfer, or the same event on two accounts, must never collide.
-    assert entry_id(event_id, account, "IN") == entry_id(event_id, account, "IN")
-    assert entry_id(event_id, account, "IN") != entry_id(event_id, account, "OUT")
+    first_delivery = entry_id(event_id, account, "IN")
+    replayed = entry_id(event_id, account, "IN")
+    assert replayed == first_delivery
+    assert entry_id(event_id, account, "OUT") != first_delivery
     if other != account:
-        assert entry_id(event_id, account, "IN") != entry_id(event_id, other, "IN")
+        assert entry_id(event_id, other, "IN") != first_delivery
