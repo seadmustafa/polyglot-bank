@@ -24,6 +24,10 @@ updates:
     directories: [/libs/go-platform, /services/edge-gateway, /services/notification-service]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    ignore:
+      # kfake is a nested module tagged pkg/kfake/vX.Y.Z. Dependabot resolves it against the
+      # franz-go root tags and fails the whole Go run; bump it by hand with go get.
+      - dependency-name: github.com/twmb/franz-go/pkg/kfake
 
   - package-ecosystem: cargo
     directory: /services/fraud-service
