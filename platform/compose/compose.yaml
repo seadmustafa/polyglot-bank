@@ -236,7 +236,7 @@ services:
   otel-lgtm:
     <<: *restart
     # Grafana, Prometheus, Tempo, Loki and an OpenTelemetry collector in one development image.
-    image: grafana/otel-lgtm:0.42.0
+    image: grafana/otel-lgtm:0.43.0
     volumes:
       # SLO recording rules and burn-rate alerts, and the Polyglot Bank dashboards (docs/slos.md).
       - ../observability/prometheus.yaml:/otel-lgtm/prometheus.yaml:ro
