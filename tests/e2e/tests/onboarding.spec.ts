@@ -4,6 +4,12 @@ import { subjectsFor } from '../mailpit'
 
 test('a new customer verifies identity, funds two accounts and completes a transfer', async ({ page }) => {
   const user = await createUser('journey')
+  // The app opens the push stream of notifications once signed in (server-sent events through
+  // nginx and the gateway).
+  let streamStatus = 0
+  page.on('response', (res) => {
+    if (new URL(res.url()).pathname === '/v1/notifications/stream') streamStatus = res.status()
+  })
 
   await page.goto('/')
   await page.getByRole('link', { name: 'Sign in' }).click()
@@ -20,6 +26,28 @@ test('a new customer verifies identity, funds two accounts and completes a trans
   expect(session.user.roles).toContain('customer')
   await expect(page.getByTestId('kyc-status')).toHaveText('Awaiting documents')
   await expect(page.getByText('Verify your identity to open an account.')).toBeVisible()
+  await expect.poll(() => streamStatus, { timeout: 15_000 }).toBe(200)
+
+  // A second listener in the page proves that the transfer's notification is pushed, not only
+  // fetched: it resolves with the first pushed "Transfer sent".
+  const pushed = page.evaluate(
+    () =>
+      new Promise<{ kind: string; title: string }>((resolve, reject) => {
+        const source = new EventSource('/v1/notifications/stream')
+        const timer = setTimeout(() => {
+          source.close()
+          reject(new Error('no notification pushed within 90 s'))
+        }, 90_000)
+        source.addEventListener('notification', (event) => {
+          const data = JSON.parse((event as MessageEvent<string>).data) as { kind: string; title: string }
+          if (data.title === 'Transfer sent') {
+            clearTimeout(timer)
+            source.close()
+            resolve(data)
+          }
+        })
+      }),
+  )
 
   await page.getByLabel('Identity document').selectOption('PASSPORT')
   await page.getByRole('button', { name: 'Verify my identity' }).click()
@@ -56,6 +84,7 @@ test('a new customer verifies identity, funds two accounts and completes a trans
   const notifications = page.getByRole('list', { name: 'Latest notifications' })
   await expect(notifications).toContainText('Transfer sent', { timeout: 45_000 })
   await expect(notifications).toContainText('Identity verified')
+  expect((await pushed).kind).toBe('TransferCompleted')
   await expect
     .poll(() => subjectsFor(user.username), { timeout: 45_000 })
     .toEqual(expect.arrayContaining(['Transfer sent', 'Identity verified', 'Welcome to Polyglot Bank']))

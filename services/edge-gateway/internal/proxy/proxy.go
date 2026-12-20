@@ -20,6 +20,12 @@ import (
 // MaxBodyBytes caps request bodies; no API call needs more.
 const MaxBodyBytes = 1 << 20
 
+// StreamMaxDuration bounds a server-sent events response. The server's WriteTimeout would cut
+// a stream after seconds; this replaces it for stream paths only. Upstream streams end sooner
+// (notification-service closes after four minutes), so this only frees a connection whose
+// client stopped reading.
+const StreamMaxDuration = 5 * time.Minute
+
 // gatewayOwnedHeaders are the response headers the gateway's server middleware sets on every
 // response. Upstream copies are dropped so the browser sees each one once, with the gateway's value.
 var gatewayOwnedHeaders = []string{
@@ -45,6 +51,8 @@ type Options struct {
 	Routes            []Route
 	LimitPerMin       int
 	TrustProxyHeaders bool
+	// Streams are the exact GET paths that answer with server-sent events.
+	Streams []string
 }
 
 // Proxy is the /v1 handler.
@@ -125,8 +133,26 @@ func (p *Proxy) Handler() http.Handler {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+		if r.Method == http.MethodGet && p.isStream(r.URL.Path) {
+			// The reverse proxy flushes text/event-stream responses as they arrive; the
+			// deadline is what would otherwise end them.
+			if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(StreamMaxDuration)); err != nil {
+				p.log.ErrorContext(r.Context(), "stream deadline not settable", slog.String("error", err.Error()))
+				httpx.WriteProblem(w, r, http.StatusInternalServerError, "Internal Server Error", "Streaming is unavailable.")
+				return
+			}
+		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+func (p *Proxy) isStream(path string) bool {
+	for _, s := range p.opts.Streams {
+		if path == s {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Proxy) match(path string) *httputil.ReverseProxy {
