@@ -277,6 +277,8 @@ What is in place today, each item linked to where it lives:
 - **PII at rest:** customer e-mail and name are stored as Vault Transit ciphertexts; the key never
   leaves Vault and customer-service may only encrypt and decrypt with it
   ([ADR 0018](docs/adr/0018-pii-encryption-with-vault-transit.md)).
+- **Kafka:** every listener is SASL_SSL; each client signs in as its own user and ACLs give it only
+  its own topics and groups ([ADR 0019](docs/adr/0019-kafka-sasl-ssl-and-acls.md)).
 - **Scanners:** CodeQL, Semgrep, Trivy, Checkov, hadolint, dependency review, gosec, govulncheck,
   cargo-deny, bandit, pip-audit, `pnpm audit` ([`security.yml`](.github/workflows/security.yml)).
 
@@ -285,7 +287,7 @@ What is in place today, each item linked to where it lives:
   ([ADR 0020](docs/adr/0020-service-mtls-with-a-mesh.md)). Docker Compose stays plaintext between
   services on its private network.
 
-**Planned (Phase 6):** SASL/TLS on Kafka. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -434,7 +436,8 @@ Deliberate trade-offs today, each a candidate for a later phase:
 - **On Kubernetes, fraud history is per replica.** fraud-service runs a fixed two replicas, so each
   sees about half of a customer's transfers until history moves to a shared store.
 - **Docker Compose traffic between services is plaintext.** In Kubernetes a Linkerd mesh gives
-  mutual TLS (ADR 0020); locally the services share one machine's private network.
+  mutual TLS (ADR 0020); locally the services share one machine's private network. Kafka is TLS
+  with per-client users everywhere (ADR 0019).
 - **Some contract and plan items are not built yet.** Account freeze and unfreeze are in the
   OpenAPI contract but have no implementation; step-up MFA for large transfers, resolving a manual
   KYC review and an analyst screen are not built (analysts use the review API). Each service page
@@ -486,6 +489,7 @@ No dates are promised.
 | [0016](docs/adr/0016-dast-and-security-regression-tests.md) | DAST as an authenticated customer, and security findings pinned by tests |
 | [0017](docs/adr/0017-push-notifications-over-sse.md) | Push notifications over server-sent events, fanned out with PostgreSQL LISTEN/NOTIFY |
 | [0018](docs/adr/0018-pii-encryption-with-vault-transit.md) | Customer PII encrypted with Vault Transit |
+| [0019](docs/adr/0019-kafka-sasl-ssl-and-acls.md) | Kafka over TLS with a user and ACLs per client |
 | [0020](docs/adr/0020-service-mtls-with-a-mesh.md) | Mutual TLS between services from a service mesh |
 
 <p align="right"><a href="#top">Back to top</a></p>

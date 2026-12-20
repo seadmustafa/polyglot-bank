@@ -1,8 +1,10 @@
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
 from conftest import TEST_DSN
+from pydantic import SecretStr
 
 from insights_service import runner
 from insights_service.events import Message
@@ -102,3 +104,51 @@ async def test_platform_starts_with_a_database() -> None:
     reads, stop = await start_platform(Settings(database_url=TEST_DSN, kafka_bootstrap=""))
     assert isinstance(reads, ReadModel)
     await stop()
+
+
+# A CA certificate (public, no key) so that create_ssl_context has something real to load.
+CA_FILE = str(Path(__file__).parent / "fixtures" / "test-ca.crt")
+PASSWORD = SecretStr("test-only-password")
+
+
+def test_security_is_sasl_over_tls_or_nothing() -> None:
+    assert runner.security(Settings()) == {}
+    ca = CA_FILE
+    secured = runner.security(
+        Settings(
+            kafka_sasl_username="insights-service", kafka_sasl_password=PASSWORD, kafka_ca_file=ca
+        )
+    )
+    assert secured["security_protocol"] == "SASL_SSL"
+    assert secured["sasl_mechanism"] == "PLAIN"
+    assert secured["sasl_plain_username"] == "insights-service"
+    assert secured["sasl_plain_password"] == PASSWORD.get_secret_value()
+    assert secured["ssl_context"].verify_mode.name == "CERT_REQUIRED"
+    assert secured["ssl_context"].check_hostname is True
+    half_configured = (
+        Settings(kafka_sasl_password=PASSWORD, kafka_ca_file=ca),  # no user
+        Settings(kafka_sasl_username="u", kafka_sasl_password=PASSWORD),  # no TLS
+        Settings(kafka_sasl_username="u", kafka_ca_file=ca),  # no password
+    )
+    for settings in half_configured:
+        with pytest.raises(ValueError, match="KAFKA_"):
+            runner.security(settings)
+
+
+async def test_consumers_and_producers_sign_in() -> None:
+    settings = Settings(
+        kafka_bootstrap="kafka:9092",
+        kafka_sasl_username="insights-service",
+        kafka_sasl_password=PASSWORD,
+        kafka_ca_file=CA_FILE,
+    )
+    stop = await runner.start_consumers(settings, handler)
+    for _ in range(100):
+        if len(FakeKafka.instances) >= 4:
+            break
+        await asyncio.sleep(0.01)
+    await stop()
+    assert len(FakeKafka.instances) >= 4  # a consumer and a producer per group
+    for client in FakeKafka.instances:
+        assert client.config["security_protocol"] == "SASL_SSL"
+        assert client.config["sasl_plain_username"] == "insights-service"

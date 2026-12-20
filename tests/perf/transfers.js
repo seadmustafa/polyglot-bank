@@ -22,15 +22,29 @@ const TRANSFER_RATE = byProfile({ smoke: 1, ci: 10, full: 50 })
 const READ_RATE = byProfile({ smoke: 2, ci: 30, full: 150 })
 const CUSTOMERS = byProfile({ smoke: 3, ci: 40, full: 200 })
 const DURATION = byProfile({ smoke: '20s', ci: '3m', full: '15m' })
+// Transfers before the measured window, at the same rate: the first ones are the first calls
+// through payment, fraud (gRPC) and the ledger's reservations, so they pay for JIT compilation
+// and cold connection pools. SLOs are about the steady state; the warm-up is not judged.
+const WARMUP = byProfile({ smoke: '5s', ci: '30s', full: '1m' })
 
 const outcomes = new Counter('transfer_outcomes')
 
 export const options = {
   setupTimeout: '20m',
   scenarios: {
+    warmup: {
+      executor: 'constant-arrival-rate',
+      exec: 'transfer',
+      rate: TRANSFER_RATE,
+      timeUnit: '1s',
+      duration: WARMUP,
+      preAllocatedVUs: TRANSFER_RATE * 2,
+      maxVUs: TRANSFER_RATE * 10,
+    },
     transfers: {
       executor: 'constant-arrival-rate',
       exec: 'transfer',
+      startTime: WARMUP,
       rate: TRANSFER_RATE,
       timeUnit: '1s',
       duration: DURATION,
@@ -40,6 +54,7 @@ export const options = {
     reads: {
       executor: 'constant-arrival-rate',
       exec: 'read',
+      startTime: WARMUP,
       rate: READ_RATE,
       timeUnit: '1s',
       duration: DURATION,
@@ -47,13 +62,16 @@ export const options = {
       maxVUs: READ_RATE * 5,
     },
   },
+  // Judged on the measured scenarios only, never on the warm-up.
   thresholds: {
-    'http_req_duration{name:POST /v1/transfers}': ['p(99)<1000', 'p(95)<500'],
+    'http_req_duration{scenario:transfers,name:POST /v1/transfers}': ['p(99)<1000', 'p(95)<500'],
     'http_req_duration{scenario:reads}': ['p(99)<500', 'p(95)<250'],
     'http_req_failed{scenario:transfers}': ['rate<0.001'],
     'http_req_failed{scenario:reads}': ['rate<0.001'],
-    checks: ['rate>0.999'],
-    dropped_iterations: ['count==0'],
+    'checks{scenario:transfers}': ['rate>0.999'],
+    'checks{scenario:reads}': ['rate>0.999'],
+    'dropped_iterations{scenario:transfers}': ['count==0'],
+    'dropped_iterations{scenario:reads}': ['count==0'],
   },
 }
 
