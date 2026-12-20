@@ -4,7 +4,7 @@ val protobufVersion = "4.37.0"
 
 plugins {
     java
-    id("com.google.protobuf") version "0.9.5"
+    id("com.google.protobuf") version "0.10.1"
     alias(libs.plugins.spring.boot)
     alias(libs.plugins.spring.dependency.management)
 }
