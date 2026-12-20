@@ -118,6 +118,56 @@ class VaultTransitCipherTest {
     }
 
     @Test
+    fun `refused AppRole credentials and a token refused twice fail closed`() {
+        vault
+            .expect(once(), requestTo("http://vault:8200/v1/auth/approle/login"))
+            .andRespond(withStatus(HttpStatus.BAD_REQUEST))
+        assertThatThrownBy { cipher().encrypt(listOf("x")) }
+            .isInstanceOf(PiiCipherUnavailableException::class.java)
+            .hasMessageContaining("refused the AppRole credentials")
+        vault.verify()
+        vault.reset()
+
+        expectLogin("a")
+        vault.expect(once(), requestTo("http://vault:8200/v1/transit/encrypt/pii")).andRespond(withStatus(HttpStatus.FORBIDDEN))
+        expectLogin("b")
+        vault.expect(once(), requestTo("http://vault:8200/v1/transit/encrypt/pii")).andRespond(withStatus(HttpStatus.FORBIDDEN))
+        assertThatThrownBy { cipher().encrypt(listOf("x")) }
+            .isInstanceOf(PiiCipherUnavailableException::class.java)
+            .hasMessageContaining("refused a fresh token")
+        vault.verify()
+    }
+
+    @Test
+    fun `malformed Vault answers fail closed`() {
+        vault
+            .expect(once(), requestTo("http://vault:8200/v1/auth/approle/login"))
+            .andRespond(withSuccess("""{"auth":{}}""", MediaType.APPLICATION_JSON))
+        assertThatThrownBy { cipher().encrypt(listOf("x")) }
+            .isInstanceOf(PiiCipherUnavailableException::class.java)
+            .hasMessageContaining("no client_token")
+        vault.verify()
+        vault.reset()
+
+        expectLogin("t")
+        vault
+            .expect(once(), requestTo("http://vault:8200/v1/transit/encrypt/pii"))
+            .andRespond(withSuccess("""{"data":{"batch_results":[]}}""", MediaType.APPLICATION_JSON))
+        vault
+            .expect(once(), requestTo("http://vault:8200/v1/transit/encrypt/pii"))
+            .andRespond(withSuccess("""{"data":{"batch_results":[{"ciphertext":""}]}}""", MediaType.APPLICATION_JSON))
+        val c = cipher()
+        assertThatThrownBy { c.encrypt(listOf("x")) }
+            .isInstanceOf(PiiCipherUnavailableException::class.java)
+            .hasMessageContaining("no batch results")
+        assertThatThrownBy { c.encrypt(listOf("x")) }
+            .isInstanceOf(PiiCipherUnavailableException::class.java)
+            .hasMessageContaining("no ciphertext")
+        assertThat(c.decrypt(emptyList())).isEmpty()
+        vault.verify()
+    }
+
+    @Test
     fun `recognises only Vault ciphertexts`() {
         val c = cipher()
         assertThat(c.isCiphertext("vault:v1:3JXrQq0ZQe+0lWQh/6kOW0Qy")).isTrue()
