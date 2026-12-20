@@ -31,6 +31,7 @@ protoc-bin-vendored = "3.2.0"
 tonic-prost-build = "0.14.2"
 
 [dev-dependencies]
+proptest = "1"
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "metrics", "testing"] }
 http-body-util = "0.1.5"
