@@ -30,8 +30,10 @@ outbox, CQRS and hexagonal architecture fit together in code you can run, test a
 > analyst review, crash recovery, notifications by e-mail and in the app, and account history and
 > monthly statements from a separate read side. Every transfer is one trace across six services,
 > four SLOs are checked under load on every pull request, OWASP ZAP attacks the stack as a signed-in
-> customer, and a Helm chart runs the bank on Kubernetes. The documentation set and the remaining
-> hardening items (Phase 6) are **planned** and marked as such below.
+> customer, and a Helm chart runs the bank on Kubernetes. Every service has its own documented page,
+> notifications are pushed over server-sent events, customer PII is encrypted with Vault, Kafka and
+> service-to-service traffic are encrypted and authenticated, and property-based, mutation and
+> consumer-driven contract tests guard the code. All six phases are done.
 
 ## Contents
 
@@ -295,7 +297,7 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/testing-pyramid-dark.svg">
-  <img src="docs/diagrams/testing-pyramid-light.svg" width="880" alt="Testing pyramid, bottom to top: unit tests in all six languages; ArchUnit architecture tests; Testcontainers PostgreSQL integration tests for accounts, holds under concurrency, the saga and its recovery; contract checks for OpenAPI, Protobuf, Avro and the generated TypeScript client; Playwright end-to-end and chaos journeys (ledger and Kafka outages) and security journeys; k6 load tests judged by the SLOs, nightly chaos under load, and OWASP ZAP as a signed-in customer. Property-based, mutation and consumer contract tests are planned for phase 6.">
+  <img src="docs/diagrams/testing-pyramid-light.svg" width="880" alt="Testing pyramid, bottom to top: unit tests in all six languages; ArchUnit architecture tests; Testcontainers PostgreSQL integration tests for accounts, holds under concurrency, the saga and its recovery; contract checks for OpenAPI, Protobuf, Avro and the generated TypeScript client; Playwright end-to-end and chaos journeys (ledger and Kafka outages) and security journeys; k6 load tests judged by the SLOs, nightly chaos under load, and OWASP ZAP as a signed-in customer. Property-based tests in every language, consumer-driven event contracts and mutation testing complete it.">
 </picture>
 
 <picture>
@@ -337,8 +339,9 @@ is in [pull request #27](https://github.com/seadmustafa/polyglot-bank/pull/27).
 
 **Nightly:** the full load profile (50 transfers and 150 reads a second for 15 minutes, 10,000
 sessions, 2,000 fraud scores a second) and the chaos journeys under load, followed by
-reconciliation. **Not yet:** property-based tests, consumer-driven contract tests and mutation tests
-**(Planned, Phase 6)**. The full list is in [docs/testing.md](docs/testing.md).
+reconciliation. **Also:** property-based and fuzz tests in every language, consumer-driven contract
+tests (each consumer's needs checked against the events the journeys really publish), and mutation
+testing of the fraud scoring and the web app. The full list is in [docs/testing.md](docs/testing.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -451,7 +454,7 @@ Deliberate trade-offs today, each a candidate for a later phase:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/roadmap-dark.svg">
-  <img src="docs/diagrams/roadmap-light.svg" width="880" alt="Roadmap of six phases. Done: 1 Foundations, 2 Walking skeleton, 3 Transfer saga, 4 Read side and ML and 5 Hardening. Planned: 6 Documentation, with mTLS, PII encryption and push notifications.">
+  <img src="docs/diagrams/roadmap-light.svg" width="880" alt="Roadmap of six phases, all done: 1 Foundations, 2 Walking skeleton, 3 Transfer saga, 4 Read side and ML, 5 Hardening and 6 Documentation with push notifications, PII encryption, mTLS, Kafka TLS and the advanced tests.">
 </picture>
 
 | Phase | Delivers | Exit gate | Status |
@@ -461,7 +464,7 @@ Deliberate trade-offs today, each a candidate for a later phase:
 | 3. Transfer saga | Double-entry journal and holds, payment saga with compensation, Rust fraud scoring over gRPC with fallback, analyst review, saga recovery, service identities, outbox relay, notification service with inbox, retry and DLQ, concurrency and chaos tests | No lost or duplicated money under failure | Done ([#14](https://github.com/seadmustafa/polyglot-bank/pull/14)) |
 | 4. Read side and ML | Insights projections, history and statements, fraud-model training and ONNX hand-over | Projections match ledger totals | Done ([#15](https://github.com/seadmustafa/polyglot-bank/pull/15)) |
 | 5. Hardening | k6 performance suite, scheduled chaos, tracing in every service, DAST and pentest self-assessment, Helm on Kubernetes, SLO dashboards and burn-rate alerts | SLOs met under load | Done ([#27](https://github.com/seadmustafa/polyglot-bank/pull/27)) |
-| 6. Documentation | C4, ER and sequence diagrams, user journeys for every service; moved from Phase 5: push notifications (SSE), PII encryption with Vault Transit, mTLS and Kafka SASL/TLS, property-based, mutation and consumer-driven contract tests | Every service documented | Planned |
+| 6. Documentation | C4, ER and sequence diagrams, user journeys for every service; moved from Phase 5: push notifications (SSE), PII encryption with Vault Transit, mTLS and Kafka SASL/TLS, property-based, mutation and consumer-driven contract tests | Every service documented | Done ([#31](https://github.com/seadmustafa/polyglot-bank/pull/31), [#32](https://github.com/seadmustafa/polyglot-bank/pull/32), [#33](https://github.com/seadmustafa/polyglot-bank/pull/33), [#34](https://github.com/seadmustafa/polyglot-bank/pull/34), [#35](https://github.com/seadmustafa/polyglot-bank/pull/35), [#47](https://github.com/seadmustafa/polyglot-bank/pull/47), this PR) |
 
 No dates are promised.
 

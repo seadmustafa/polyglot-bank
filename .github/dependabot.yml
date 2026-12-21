@@ -1,9 +1,13 @@
 version: 2
+# Minor and patch updates arrive as one pull request per ecosystem and directory, and each
+# ecosystem keeps at most three open: every pull request runs the full pipeline (about 45 jobs),
+# and a dozen at once queue behind each other on the runners. Majors still come one by one.
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    open-pull-requests-limit: 3
     groups:
       actions: { patterns: ["*"] }
 
@@ -11,9 +15,11 @@ updates:
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    open-pull-requests-limit: 3
     groups:
       spring: { patterns: ["org.springframework*", "io.spring*"] }
       kotlin: { patterns: ["org.jetbrains.kotlin*"] }
+      minor-and-patch: { update-types: [minor, patch] }
     ignore:
       # CodeQL's Kotlin extractor lags new compiler releases (it rejects 2.5.0 today).
       # Lift this once CodeQL supports the next Kotlin minor.
@@ -24,6 +30,9 @@ updates:
     directories: [/libs/go-platform, /services/edge-gateway, /services/notification-service]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
     ignore:
       # kfake is a nested module tagged pkg/kfake/vX.Y.Z. Dependabot resolves it against the
       # franz-go root tags and fails the whole Go run; bump it by hand with go get.
@@ -33,18 +42,26 @@ updates:
     directory: /services/fraud-service
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
 
   - package-ecosystem: uv
     directories: [/services/insights-service, /ml/fraud-model]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
 
   - package-ecosystem: npm
     directories: [/apps/web-app, /contracts, /tests/e2e]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    open-pull-requests-limit: 3
     groups:
       dev-dependencies: { dependency-type: development }
+      minor-and-patch: { update-types: [minor, patch] }
     ignore:
       # typescript-eslint supports TypeScript below 6.1; TypeScript 7 breaks linting.
       - dependency-name: typescript
@@ -62,6 +79,9 @@ updates:
       - /apps/web-app
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
     ignore:
       # Production images track Node LTS (even majors) only.
       - dependency-name: node
@@ -71,3 +91,6 @@ updates:
     directory: /platform/compose
     schedule: { interval: weekly }
     cooldown: { default-days: 7 } # let new releases age before adopting them
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }

@@ -747,6 +747,47 @@ mod tests {
         );
     }
 
+    /// Only an approved transfer teaches the history a payee: a declined attempt to the same
+    /// IBAN must leave it new, or a fraudster could warm a payee up with blocked transfers.
+    #[tokio::test]
+    async fn only_approved_transfers_make_a_payee_known() {
+        let service = FraudGrpcService::from(&state());
+        let known = "TR330006100519786457841326";
+        let tried = "TR860006100519786457849999";
+        let approved = decide(&service, request(1, "50.00", known, "2026-12-18T10:00:00Z")).await;
+        assert!(
+            matches!(&approved, Ok(r) if r.decision == fraud::Decision::Approve as i32),
+            "{approved:?}"
+        );
+        let declined = decide(
+            &service,
+            request(2, "250000.00", tried, "2026-12-18T10:01:00Z"),
+        )
+        .await;
+        assert!(
+            matches!(&declined, Ok(r) if r.decision == fraud::Decision::Decline as i32),
+            "{declined:?}"
+        );
+
+        let at = time::macros::datetime!(2026-12-18 10:02 UTC);
+        let memory = service.memory.lock();
+        assert!(memory.is_ok(), "the memory lock is not poisoned");
+        if let Ok(memory) = memory {
+            assert!(
+                !memory
+                    .history
+                    .facts(CUSTOMER, known, 50.0, "TRY", at)
+                    .new_payee
+            );
+            assert!(
+                memory
+                    .history
+                    .facts(CUSTOMER, tried, 50.0, "TRY", at)
+                    .new_payee
+            );
+        }
+    }
+
     #[test]
     fn model_reasons_name_what_stood_out() {
         let facts = TransferFacts {

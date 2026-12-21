@@ -86,8 +86,8 @@ def architecture(t: Theme) -> Canvas:
     c.zone(572, 184, 288, 160, "Platform / Security", ACCENT["security"])
     c.card(588, 212, 256, 56, "Keycloak 26", "OpenID Connect provider", icon="keycloak",
            accent=ACCENT["security"])
-    c.card(588, 276, 256, 56, "Vault", "transit key; services: not yet", icon="vault",
-           accent=ACCENT["security"], planned="planned")
+    c.card(588, 276, 256, 56, "Vault", "Transit: customer PII encryption", icon="vault",
+           accent=ACCENT["security"])
 
     # Core services
     c.zone(20, 360, 840, 282, "Core services", ACCENT["core"])
@@ -477,15 +477,16 @@ def pyramid(t: Theme) -> Canvas:
                "and Avro plus a generated TypeScript client; Playwright end-to-end and chaos journeys "
                "(ledger and Kafka outages) and security journeys, with read-side reconciliation; at the top, "
                "k6 load tests judged by the SLOs, nightly chaos under load, and OWASP ZAP as a signed-in "
-               "customer. Property-based, mutation and consumer contract tests are planned for Phase 6.")
+               "customer. Property-based tests in every language, consumer-driven event contracts and "
+               "mutation testing of the fraud scoring and the web app complete it.")
     c.heading(20, 36, "Testing pyramid", "Every layer runs in CI")
     layers = [
         ("Load · DAST", "k6 under SLO gates · nightly chaos · ZAP", None, "bolt"),
         ("End-to-end", "Playwright: journeys, chaos, security (IDOR, CSRF); reconciled", None, "play"),
-        ("Contract", "Spectral + OWASP, buf, Avro generator, OpenAPI → TS client drift", None, "stack"),
+        ("Contract", "OpenAPI, buf, Avro, TS client drift · consumer-driven event contracts", None, "stack"),
         ("Integration", "PostgreSQL: holds under concurrency, saga, recovery, read-side projection", None, "db"),
         ("Architecture", "ArchUnit: hexagonal layers in customer, ledger, payment", None, "stack"),
-        ("Unit", "Six languages · fraud model gate and golden vectors in Python and Rust", None, "bolt"),
+        ("Unit", "Six languages · property-based and fuzz tests · mutation-tested", None, "bolt"),
     ]
     colors = ["#F43F5E", "#8B5CF6", "#0EA5E9", "#3B82F6", "#14B8A6", "#10B981"]
     base_y, lh = 74, 58
@@ -504,7 +505,7 @@ def pyramid(t: Theme) -> Canvas:
         c.text(cx, y + 40, what, 12, t.muted, 500, "middle")
         if plan:
             c.pill(cx + half_top + 22, y + 26, f"Planned · {plan}", ACCENT["planned"], 11)
-    c.text(20, 444, "Phase 6: property-based tests, consumer-driven contracts (Pact), mutation testing.",
+    c.text(20, 444, "Mutation testing: cargo-mutants (fraud scoring) and Stryker (web app), weekly and on change.",
            12, t.muted)
     return c
 
@@ -523,7 +524,7 @@ PHASES = [
      "projections = ledger totals"),
     (5, "Hardening", "done", ["Tracing, SLO alerts", "k6, chaos, DAST", "Helm on Kubernetes"],
      "SLOs met under load"),
-    (6, "Documentation", "planned", ["C4, ER, sequence diagrams", "User journeys", "mTLS, PII encryption, SSE"],
+    (6, "Documentation", "done", ["C4, ER, sequence, journeys", "SSE, PII in Vault, mTLS, Kafka TLS", "Property, mutation, contracts"],
      "every service documented"),
 ]
 
@@ -531,16 +532,17 @@ PHASES = [
 def roadmap(t: Theme) -> Canvas:
     c = Canvas(W, 470, t, "Roadmap",
                "Six phases. Phase 1 Foundations, Phase 2 Walking skeleton, Phase 3 Transfer saga and "
-               "Phase 4 Read side and ML and Phase 5 Hardening are done. Phase 6 Documentation, with the "
-               "remaining hardening items, is planned.")
-    c.heading(20, 36, "Roadmap", "Six phases · five done · no dates promised")
+               "Phase 4 Read side and ML, Phase 5 Hardening and Phase 6 Documentation, with the "
+               "remaining hardening items, are done.")
+    c.heading(20, 36, "Roadmap", "Six phases · all done")
     # three columns x two rows, connected by a track
     cw, chh = 268, 170
     xs = [20, 306, 592]
     ys = [100, 286]
     ty = 84
     c.add(f'<line x1="40" y1="{ty}" x2="840" y2="{ty}" stroke="{t.border}" stroke-width="3" stroke-linecap="round"/>')
-    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * 5 / 6:.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
+    done_count = sum(1 for phase in PHASES if phase[2] == "done")
+    c.add(f'<line x1="40" y1="{ty}" x2="{40 + 800 * done_count / len(PHASES):.0f}" y2="{ty}" stroke="{ACCENT["done"]}" '
           f'stroke-width="3" stroke-linecap="round"/>')
     for i, (n, title, status, items, gate) in enumerate(PHASES):
         x = xs[i % 3]

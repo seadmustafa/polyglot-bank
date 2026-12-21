@@ -462,6 +462,17 @@ jobs:
         run: RECONCILE_TIMEOUT=120 ./scripts/reconcile.sh
       - name: Nothing was dead-lettered
         run: ./scripts/check-dead-letters.sh
+      - name: Producers honour the consumers' contracts
+        # Every event published during the journeys, checked against what each consumer needs
+        # (contracts/consumers). Columns: topic, headers, key, value.
+        run: |
+          for topic in customer.events ledger.events payment.events; do
+            $COMPOSE exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+              --bootstrap-server kafka:9092 --consumer.config /tmp/admin.properties --topic "$topic" \
+              --from-beginning --timeout-ms 15000 --property print.headers=true --property print.key=true \
+              2>/dev/null | sed "s/^/$topic\t/" >> "$RUNNER_TEMP/events.tsv"
+          done
+          python3 scripts/verify-contracts.py "$RUNNER_TEMP/events.tsv"
       - name: Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
