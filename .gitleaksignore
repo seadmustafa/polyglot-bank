@@ -1,2 +1,5 @@
 # A test-only placeholder that was later replaced; it never protected anything.
 b99122955d8d03dea1d99f1e2c4d91a0cedd3a6a:services/edge-gateway/internal/session/session_test.go:generic-api-key:14
+# Example Kafka message keys (UUIDs) in the first contract-test commit; renamed to constants in the next one.
+055e7a3465bcdc3c4f366de5eb3ac491f6be9d25:services/notification-service/internal/notify/contract_test.go:generic-api-key:39
+055e7a3465bcdc3c4f366de5eb3ac491f6be9d25:services/insights-service/tests/test_contract.py:generic-api-key:25
