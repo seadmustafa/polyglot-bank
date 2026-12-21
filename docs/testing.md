@@ -24,6 +24,25 @@ What is tested where, and how to run it. CI runs all of it on every pull request
 
 **Planned (Phase 6):** property-based and mutation tests, and consumer-driven contract tests.
 
+## Property-based tests
+
+Invariants checked against generated inputs rather than a few examples. Each runs in the
+service's normal test command, so CI runs them on every change.
+
+| Service | Tool | Properties |
+| --- | --- | --- |
+| fraud-service | proptest ([`tests/properties.rs`](../services/fraud-service/tests/properties.rs)) | Rules score never falls as the amount grows; a missing device adds exactly 0.2; features are finite; the model always returns a probability; velocity matches a brute-force count |
+| edge-gateway | Go fuzzing ([`redirect_fuzz_test.go`](../services/edge-gateway/internal/auth/redirect_fuzz_test.go)) | No return path, however crafted, redirects off the app's origin after sign-in |
+| notification-service | Go fuzzing ([`frame_fuzz_test.go`](../services/notification-service/internal/push/frame_fuzz_test.go)) | No notification text can split a server-sent event or inject one of its own |
+| insights-service | Hypothesis ([`test_properties.py`](../services/insights-service/tests/test_properties.py)) | Cursors round-trip and reject anything forged; months tile time; entry ids are stable and never collide |
+| ledger-service | Generated JUnit cases ([`MoneyAndIbanPropertiesTest.java`](../services/ledger-service/src/test/java/io/github/seadmustafa/polyglotbank/ledger/domain/MoneyAndIbanPropertiesTest.java)) | Money arithmetic is exact and reversible; every account number gets a valid IBAN that any single typo invalidates |
+| web-app | fast-check ([`properties.test.ts`](../apps/web-app/src/properties.test.ts)) | IBAN grouping only adds spaces; money keeps every digit; recent months are consecutive |
+
+Go fuzz tests run their seeds in `go test`; to search further, run for example
+`go test -run '^$' -fuzz=FuzzReturnTo -fuzztime=1m ./internal/auth`. Inputs that once failed are
+kept under `testdata/fuzz` and replayed on every run. The ledger's cases come from a fixed seed
+without shrinking, because jqwik does not yet support JUnit 6.
+
 ## Performance
 
 The k6 scripts in [`tests/perf`](../tests/perf) load the running stack; the SLOs, not the scripts,
