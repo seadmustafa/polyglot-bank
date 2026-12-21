@@ -39,6 +39,15 @@ spec:
     metadata:
       labels:
         {{- include "pb.labels" $ctx | nindent 8 }}
+      {{- if $root.Values.mesh.linkerd.enabled }}
+      annotations:
+        {{- /* A Linkerd proxy gives the pod an identity, and every connection between meshed
+               pods is mutual TLS. Only meshed (authenticated) clients get in, except where a
+               component is called from outside the mesh, such as the web app by the ingress
+               controller (ADR 20). */}}
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: {{ default "all-authenticated" $c.meshInboundPolicy }}
+      {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
@@ -104,6 +113,18 @@ spec:
                   name: {{ $name }}
                   key: {{ .item }}
             {{- end }}
+            {{- if has "kafka" (default (list) $c.platform) }}
+            {{- /* Each Kafka client signs in as its own user over TLS (ADR 19). */}}
+            - name: KAFKA_SASL_USERNAME
+              value: {{ $name }}
+            - name: KAFKA_SASL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $name }}
+                  key: kafka-password
+            - name: KAFKA_CA_FILE
+              value: /etc/polyglot-bank/kafka/ca.crt
+            {{- end }}
           startupProbe:
             httpGet: { path: {{ $c.probes.liveness }}, port: http }
             periodSeconds: 5
@@ -136,6 +157,11 @@ spec:
               mountPath: /etc/polyglot-bank/postgres
               readOnly: true
             {{- end }}
+            {{- if has "kafka" (default (list) $c.platform) }}
+            - name: kafka-ca
+              mountPath: /etc/polyglot-bank/kafka
+              readOnly: true
+            {{- end }}
       volumes:
         {{- range $i, $path := (default (list "/tmp") $c.writablePaths) }}
         - name: writable-{{ $i }}
@@ -150,6 +176,12 @@ spec:
         - name: postgres-ca
           secret:
             secretName: {{ $root.Values.global.postgres.caFrom }}
+            items: [{ key: ca.crt, path: ca.crt }]
+        {{- end }}
+        {{- if has "kafka" (default (list) $c.platform) }}
+        - name: kafka-ca
+          secret:
+            secretName: {{ required "global.kafka.caFrom names the Secret with the CA (key ca.crt) of the Kafka brokers" $root.Values.global.kafka.caFrom }}
             items: [{ key: ca.crt, path: ca.crt }]
         {{- end }}
 {{- end }}

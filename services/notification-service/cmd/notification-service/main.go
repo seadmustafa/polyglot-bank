@@ -26,8 +26,10 @@ import (
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/api"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/broker"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/contacts"
+	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/kafkaconf"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/mailer"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/notify"
+	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/push"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/servicetoken"
 	"github.com/seadmustafa/polyglot-bank/services/notification-service/internal/store"
 )
@@ -61,6 +63,9 @@ type config struct {
 	clientSecret  string
 	mailInterval  time.Duration
 	consumerGroup string
+	// streamsPerCustomer caps a customer's open push streams on one replica.
+	streamsPerCustomer int
+	kafkaOpts          []kgo.Opt
 }
 
 func load() (config, error) {
@@ -69,6 +74,10 @@ func load() (config, error) {
 		return config{}, err
 	}
 	interval, err := envconfig.Duration("MAIL_INTERVAL", 2*time.Second)
+	if err != nil {
+		return config{}, err
+	}
+	streams, err := envconfig.Int("STREAMS_PER_CUSTOMER", 5)
 	if err != nil {
 		return config{}, err
 	}
@@ -84,9 +93,14 @@ func load() (config, error) {
 		clientSecret:  envconfig.String("PB_NOTIFICATION_CLIENT_SECRET", ""),
 		mailInterval:  interval,
 		consumerGroup: envconfig.String("CONSUMER_GROUP", "notification-service"),
+
+		streamsPerCustomer: streams,
 	}
 	if c.databaseURL == "" {
 		return config{}, errors.New("DATABASE_URL is required")
+	}
+	if c.kafkaOpts, err = kafkaconf.FromEnv().Options(); err != nil {
+		return config{}, err
 	}
 	return c, nil
 }
@@ -137,7 +151,20 @@ func run(logger *slog.Logger) error {
 	}
 	go dispatcher.Run(ctx, cfg.mailInterval)
 
-	routes := &api.Handler{Customers: &api.CustomerService{BaseURL: cfg.customerURL, HTTP: client}, Store: db}
+	// New notifications reach the browsers listening on any replica through PostgreSQL
+	// LISTEN/NOTIFY (package push).
+	listener, err := push.NewPQListener(cfg.databaseURL, logger)
+	if err != nil {
+		return fmt.Errorf("notification listener: %w", err)
+	}
+	defer func() { _ = listener.Close() }()
+	hub := push.NewHub(cfg.streamsPerCustomer, 32)
+	go push.Listen(ctx, listener.Notify, hub, db, logger)
+
+	routes := &api.Handler{
+		Customers: &api.CustomerService{BaseURL: cfg.customerURL, HTTP: client}, Store: db,
+		Hub: hub, Stream: push.DefaultStreamOptions, Logger: logger,
+	}
 	srv := httpserver.New(httpserver.Info{Service: svc.Name, Version: svc.Version}, logger,
 		httpserver.Options{Routes: routes.Routes, Ready: db.Ping})
 	return httpserver.Run(ctx, logger, srv, cfg.http)
@@ -146,14 +173,14 @@ func run(logger *slog.Logger) error {
 // consume runs a consumer group and restarts it after a failure, until ctx ends.
 func consume(ctx context.Context, logger *slog.Logger, cfg config, h broker.Handler, group string, topics []string) {
 	for ctx.Err() == nil {
-		client, err := kgo.NewClient(
+		client, err := kgo.NewClient(append([]kgo.Opt{
 			kgo.SeedBrokers(cfg.kafka),
 			kgo.ConsumerGroup(group),
 			kgo.ConsumeTopics(topics...),
 			kgo.DisableAutoCommit(),
 			kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
-			kgo.MetadataMaxAge(30*time.Second), // notice topics created after start-up
-		)
+			kgo.MetadataMaxAge(30 * time.Second), // notice topics created after start-up
+		}, cfg.kafkaOpts...)...)
 		if err == nil {
 			c := &broker.Consumer{Group: group, Client: client, Handler: h, Logger: logger.With("group", group), Now: time.Now,
 				Backoff: broker.DefaultBackoff, Sleep: broker.SleepContext}
@@ -169,13 +196,17 @@ func consume(ctx context.Context, logger *slog.Logger, cfg config, h broker.Hand
 
 func replay(logger *slog.Logger, topic string) error {
 	kafka := envconfig.String("KAFKA_BOOTSTRAP", "kafka:9092")
-	client, err := kgo.NewClient(
+	security, err := kafkaconf.FromEnv().Options()
+	if err != nil {
+		return err
+	}
+	client, err := kgo.NewClient(append([]kgo.Opt{
 		kgo.SeedBrokers(kafka),
 		kgo.ConsumerGroup("notification-dlq-replay"),
-		kgo.ConsumeTopics(topic+".dlq"),
+		kgo.ConsumeTopics(topic + ".dlq"),
 		kgo.DisableAutoCommit(),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
-	)
+	}, security...)...)
 	if err != nil {
 		return err
 	}

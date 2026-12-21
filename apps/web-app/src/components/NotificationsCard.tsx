@@ -1,11 +1,12 @@
 import { problemMessage } from '../api/client'
-import { useNotifications } from '../api/hooks'
+import { useNotificationStream, useNotifications } from '../api/hooks'
 
 const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 /** Latest messages about the identity check and transfers (also sent by e-mail). */
 export function NotificationsCard() {
-  const notifications = useNotifications(true)
+  const live = useNotificationStream(true)
+  const notifications = useNotifications(true, live)
 
   return (
     <section className="card" aria-labelledby="notifications-heading">

@@ -161,7 +161,7 @@ One language per workload, each chosen for a property we intend to measure
 | ledger-service | Java | Mature transactions, row locks and exact `BigDecimal` money | [`Money.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Money.java), [`Iban.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Iban.java), [`ReservationService.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/application/ReservationService.java) (row locks; concurrent holds never overdraw) |
 | payment-service | Java | Saga state and its outbox row commit in one local transaction | [`TransferService.java`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/application/TransferService.java) |
 | fraud-service | Rust | On every transfer, so tail latency matters: no GC pauses, memory safety | [`fraud.proto`](contracts/proto/polyglotbank/fraud/v1/fraud.proto), [`lib.rs`](services/fraud-service/src/lib.rs); p99.9 under 25 ms at 2,000 scores a second ([`fraud.js`](tests/perf/fraud.js), [`scoring.rs`](services/fraud-service/benches/scoring.rs)) |
-| notification-service | Go | Concurrent consumers, dispatcher and API in one small static binary | [`broker.go`](services/notification-service/internal/broker/broker.go), [`mailer.go`](services/notification-service/internal/mailer/mailer.go); push (SSE) **Planned (Phase 6)** |
+| notification-service | Go | Concurrent consumers, dispatcher and API in one small static binary | [`broker.go`](services/notification-service/internal/broker/broker.go), [`mailer.go`](services/notification-service/internal/mailer/mailer.go), push over SSE in [`push`](services/notification-service/internal/push) |
 | insights-service | Python | Aggregation, reporting and ML tooling live in this ecosystem | [`read_model.py`](services/insights-service/src/insights_service/read_model.py) (running balances and statements in SQL); model training in [`ml/fraud-model`](ml/fraud-model) |
 | web-app | TypeScript | A client generated from OpenAPI catches contract drift at compile time | [`schema.d.ts`](apps/web-app/src/api/schema.d.ts) and the drift check in [`ci.yml`](.github/workflows/ci.yml) |
 
@@ -274,12 +274,20 @@ What is in place today, each item linked to where it lives:
   an internal review and not an independent test.
 - **Secrets:** generated into a git-ignored `.env` by [`generate-env.sh`](scripts/generate-env.sh);
   gitleaks scans the full history on every push.
+- **PII at rest:** customer e-mail and name are stored as Vault Transit ciphertexts; the key never
+  leaves Vault and customer-service may only encrypt and decrypt with it
+  ([ADR 0018](docs/adr/0018-pii-encryption-with-vault-transit.md)).
+- **Kafka:** every listener is SASL_SSL; each client signs in as its own user and ACLs give it only
+  its own topics and groups ([ADR 0019](docs/adr/0019-kafka-sasl-ssl-and-acls.md)).
 - **Scanners:** CodeQL, Semgrep, Trivy, Checkov, hadolint, dependency review, gosec, govulncheck,
   cargo-deny, bandit, pip-audit, `pnpm audit` ([`security.yml`](.github/workflows/security.yml)).
 
-**Planned (Phase 6):** PII encryption with Vault Transit (the key is created by `make init`, no
-service uses it yet), and mTLS between services with SASL/TLS on Kafka (today in-cluster traffic is
-plaintext behind network policies). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+- **Between services (Kubernetes):** mutual TLS from a Linkerd mesh; every pod accepts only clients
+  with a mesh identity, and NetworkPolicy still decides who may call whom
+  ([ADR 0020](docs/adr/0020-service-mtls-with-a-mesh.md)). Docker Compose stays plaintext between
+  services on its private network.
+
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 <p align="right"><a href="#top">Back to top</a></p>
 
@@ -427,8 +435,9 @@ Deliberate trade-offs today, each a candidate for a later phase:
 - **Statements use UTC months**, not the customer's time zone.
 - **On Kubernetes, fraud history is per replica.** fraud-service runs a fixed two replicas, so each
   sees about half of a customer's transfers until history moves to a shared store.
-- **In-cluster traffic is plaintext.** Network policies limit who talks to whom; mTLS and Kafka
-  SASL/TLS are planned for Phase 6.
+- **Docker Compose traffic between services is plaintext.** In Kubernetes a Linkerd mesh gives
+  mutual TLS (ADR 0020); locally the services share one machine's private network. Kafka is TLS
+  with per-client users everywhere (ADR 0019).
 - **Some contract and plan items are not built yet.** Account freeze and unfreeze are in the
   OpenAPI contract but have no implementation; step-up MFA for large transfers, resolving a manual
   KYC review and an analyst screen are not built (analysts use the review API). Each service page
@@ -478,6 +487,10 @@ No dates are promised.
 | [0014](docs/adr/0014-slos-and-the-performance-gate.md) | SLOs with burn-rate alerts, and a performance gate that checks them under load |
 | [0015](docs/adr/0015-helm-for-the-application-tier.md) | One Helm chart for the application tier, with stateful services outside it |
 | [0016](docs/adr/0016-dast-and-security-regression-tests.md) | DAST as an authenticated customer, and security findings pinned by tests |
+| [0017](docs/adr/0017-push-notifications-over-sse.md) | Push notifications over server-sent events, fanned out with PostgreSQL LISTEN/NOTIFY |
+| [0018](docs/adr/0018-pii-encryption-with-vault-transit.md) | Customer PII encrypted with Vault Transit |
+| [0019](docs/adr/0019-kafka-sasl-ssl-and-acls.md) | Kafka over TLS with a user and ACLs per client |
+| [0020](docs/adr/0020-service-mtls-with-a-mesh.md) | Mutual TLS between services from a service mesh |
 
 <p align="right"><a href="#top">Back to top</a></p>
 

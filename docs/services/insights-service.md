@@ -20,6 +20,7 @@ Python, FastAPI · port 8085 · [source](../../services/insights-service)
 | Uses | `GET /v1/me` on customer-service | Token relay; only the account's owner may read it |
 | Consumes | `ledger.events` | `AccountOpened`, `FundsDeposited`, `FundsReserved`, `ReservationCommitted`, `ReservationReleased` |
 | Consumes and produces | `ledger.events.retry`, `ledger.events.dlq` | Back-off of 2 s, 10 s and 50 s, then dead letter |
+| Uses | Kafka as user `insights-service` | SASL/PLAIN over TLS; ACLs allow only `ledger.events` and its copies ([ADR 19](../adr/0019-kafka-sasl-ssl-and-acls.md)) |
 
 ## Data
 

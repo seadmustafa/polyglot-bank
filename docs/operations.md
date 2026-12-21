@@ -181,22 +181,25 @@ tier ([ADR 15](adr/0015-helm-for-the-application-tier.md)). Before installing, t
 | Platform service | Set in values | Notes |
 | --- | --- | --- |
 | PostgreSQL with the databases and roles from [`init-databases.sh`](../platform/postgres/init-databases.sh) | `global.postgres` | TLS with `verify-full`; put the CA in a Secret and set `global.postgres.caFrom` |
-| Kafka, Kafka Connect with Debezium, Schema Registry, the topics from [`create-topics.sh`](../platform/kafka/create-topics.sh) | `global.kafka.bootstrap` | Register the outbox connectors after the services have migrated (see above) |
+| Kafka with a SASL_SSL listener, Kafka Connect with Debezium, Schema Registry, the topics and ACLs from [`create-topics.sh`](../platform/kafka/create-topics.sh) | `global.kafka.bootstrap`, `global.kafka.caFrom` | Register the outbox connectors after the services have migrated (see above). A user per client, as in the compose file |
 | Valkey | `global.valkey.addr` | Gateway sessions |
 | Keycloak with the [realm](../platform/keycloak/realm-polyglot-bank.json) | `global.oidc` | The issuer as browsers see it, and the address pods use |
 | An SMTP relay | `global.smtp.addr` | |
+| HashiCorp Vault with the Transit engine, key `pii` and AppRole `customer-service` (as [`init-transit.sh`](../platform/vault/init-transit.sh) sets up) | `global.vault.addr` | Encrypts customer PII; use auto-unseal, never a stored unseal key |
 | An OpenTelemetry collector | `global.otlpEndpoint` | Load [`slo.rules.yaml`](../platform/observability/rules/slo.rules.yaml) into its Prometheus |
 | An ingress controller and a CNI that enforces NetworkPolicy | `ingress`, `networkPolicy` | |
+| Linkerd with its CNI plugin | `mesh.linkerd` | Mutual TLS between every pair of services ([ADR 20](adr/0020-service-mtls-with-a-mesh.md)); without it traffic between pods is plaintext |
 
 Each component reads its secrets from a Secret with the component's name:
 
 | Secret | Keys |
 | --- | --- |
 | `edge-gateway` | `oidc-client-secret`, `valkey-password`, `session-secret` |
-| `customer-service`, `ledger-service` | `db-password` |
+| `customer-service` | `db-password`, `vault-role-id`, `vault-secret-id` (AppRole `customer-service`, ADR 18) |
+| `ledger-service` | `db-password` |
 | `payment-service` | `db-password`, `client-secret` (Keycloak client `pb-payment`) |
-| `insights-service` | `db-password` |
-| `notification-service` | `db-password`, `client-secret` (Keycloak client `pb-notification`) |
+| `insights-service` | `db-password`, `kafka-password` (Kafka user `insights-service`) |
+| `notification-service` | `db-password`, `client-secret` (Keycloak client `pb-notification`), `kafka-password` (Kafka user `notification-service`) |
 
 Then install with an immutable image tag, or better, the digests the Images workflow printed:
 

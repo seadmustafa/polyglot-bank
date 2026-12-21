@@ -21,6 +21,7 @@ There is no analyst screen yet; analysts use the review API directly
 | Direction | Interface | Detail |
 | --- | --- | --- |
 | Offers | Static assets on `/` | Built by Vite, cached by hash |
+| Uses | `GET /v1/notifications/stream` | Server-sent events; nginx passes them unbuffered |
 | Uses | `/auth/*`, `/v1/*` on edge-gateway | Typed client generated from [`public-api.v1.yaml`](../../contracts/openapi/public-api.v1.yaml) with `openapi-typescript` and called through `openapi-fetch` |
 
 ## Data
@@ -88,8 +89,11 @@ flowchart LR
     kyc -- "IN_REVIEW or REJECTED" --> wait["Status message"]
 ```
 
-Transfers still in flight are re-read every 2 seconds until they reach a final state or
-`HELD_FOR_REVIEW`; notifications refresh every 5 seconds.
+New notifications are pushed: the app keeps an `EventSource` on `/v1/notifications/stream` and
+reloads the list on `ready`, `resync` and every `notification`; a transfer's notification also
+reloads balances, transfers and history. Without a live stream (no `EventSource`, or while it
+reconnects) the list polls every 5 seconds. Transfers still in flight are re-read every 2
+seconds until they reach a final state or `HELD_FOR_REVIEW`.
 
 ## Failure behaviour
 

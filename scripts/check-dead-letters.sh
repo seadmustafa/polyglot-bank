@@ -16,7 +16,7 @@ for topic in $TOPICS; do
   # One "topic:partition:offset" line per partition; a missing topic or broker fails the call.
   # shellcheck disable=SC2086 # COMPOSE is a command line
   offsets=$($COMPOSE exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh \
-    --bootstrap-server kafka:9092 --topic "$topic" --time latest)
+    --bootstrap-server kafka:9092 --command-config /tmp/admin.properties --topic "$topic" --time latest)
   if ! grep -Eq "^${topic//./\\.}:[0-9]+:[0-9]+$" <<<"$offsets"; then
     echo "could not read the end offsets of $topic:" >&2
     echo "$offsets" >&2

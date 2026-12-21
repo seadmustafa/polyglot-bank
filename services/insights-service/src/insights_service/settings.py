@@ -1,5 +1,6 @@
 """Runtime settings, read from environment variables."""
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +23,11 @@ class Settings(BaseSettings):
     # Kafka. Empty bootstrap means the projection consumers do not start.
     kafka_bootstrap: str = ""
     consumer_group: str = "insights-service"
+    # SASL/PLAIN over TLS as this service's own Kafka user (ADR 19). An empty username means
+    # plaintext without authentication; a username requires the password and the CA file.
+    kafka_sasl_username: str = ""
+    kafka_sasl_password: SecretStr = SecretStr("")
+    kafka_ca_file: str = ""
 
     # customer-service resolves the caller's customer id from their token (ADR 0007).
     customer_service_url: str = "http://localhost:8081"
