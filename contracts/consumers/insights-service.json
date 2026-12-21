@@ -1,0 +1,59 @@
+{
+  "consumer": "insights-service",
+  "description": "What insights-service reads from ledger events (src/insights_service/events.py).",
+  "messages": [
+    {
+      "topic": "ledger.events",
+      "eventType": "AccountOpened",
+      "requires": { "accountId": "uuid", "customerId": "uuid", "iban": "iban", "currency": "currency" },
+      "example": {
+        "accountId": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+        "customerId": "6f1d2a4e-0b7c-4c1e-9a2b-3c4d5e6f7a8b",
+        "iban": "TR330006100519786457841326",
+        "currency": "TRY"
+      }
+    },
+    {
+      "topic": "ledger.events",
+      "eventType": "FundsDeposited",
+      "requires": { "accountId": "uuid", "amount": "money" },
+      "example": { "accountId": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "amount": "500.0000", "currency": "TRY" }
+    },
+    {
+      "topic": "ledger.events",
+      "eventType": "FundsReserved",
+      "requires": { "transferId": "uuid", "sourceAccountId": "uuid", "amount": "money?" },
+      "example": {
+        "transferId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "sourceAccountId": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+        "amount": { "amount": "20.0000", "currency": "TRY" }
+      }
+    },
+    {
+      "topic": "ledger.events",
+      "eventType": "ReservationCommitted",
+      "requires": {
+        "transferId": "uuid",
+        "sourceAccountId": "uuid",
+        "destinationAccountId": "uuid",
+        "journalEntryId": "uuid",
+        "amount": "money?"
+      },
+      "example": {
+        "transferId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "sourceAccountId": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+        "destinationAccountId": "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f",
+        "journalEntryId": "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a"
+      }
+    },
+    {
+      "topic": "ledger.events",
+      "eventType": "ReservationReleased",
+      "requires": { "transferId": "uuid", "sourceAccountId": "uuid" },
+      "example": {
+        "transferId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "sourceAccountId": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+      }
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "consumer": "notification-service",
+  "description": "What notification-service reads from the events it consumes (internal/notify/handler.go).",
+  "messages": [
+    {
+      "topic": "customer.events",
+      "eventType": "CustomerRegistered",
+      "requires": { "customerId": "uuid" },
+      "example": { "customerId": "6f1d2a4e-0b7c-4c1e-9a2b-3c4d5e6f7a8b" }
+    },
+    {
+      "topic": "customer.events",
+      "eventType": "KycApproved",
+      "requires": { "customerId": "uuid" },
+      "example": { "customerId": "6f1d2a4e-0b7c-4c1e-9a2b-3c4d5e6f7a8b" }
+    },
+    {
+      "topic": "customer.events",
+      "eventType": "KycRejected",
+      "requires": { "customerId": "uuid", "reason": "string?" },
+      "example": { "customerId": "6f1d2a4e-0b7c-4c1e-9a2b-3c4d5e6f7a8b", "reason": "SELFIE_MISMATCH" }
+    },
+    {
+      "topic": "payment.events",
+      "eventType": "TransferInitiated",
+      "key": "uuid",
+      "requires": {
+        "transferId": "uuid",
+        "customerId": "uuid",
+        "destinationIban": "iban",
+        "amount.amount": "decimal",
+        "amount.currency": "currency"
+      },
+      "example": {
+        "transferId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "customerId": "6f1d2a4e-0b7c-4c1e-9a2b-3c4d5e6f7a8b",
+        "destinationIban": "TR330006100519786457841326",
+        "amount": { "amount": "20.0000", "currency": "TRY" }
+      }
+    },
+    {
+      "topic": "payment.events",
+      "eventType": "TransferStateChanged",
+      "key": "uuid",
+      "requires": { "state": "string", "failureReason": "string?" },
+      "example": { "state": "COMPLETED" }
+    }
+  ]
+}

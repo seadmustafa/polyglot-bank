@@ -1,0 +1,101 @@
+name: Mutation testing
+
+# Mutation testing changes the code on purpose (a > becomes >=, a constant changes, a branch is
+# removed) and runs the tests again: a change the tests do not notice is a gap in them. It runs
+# on the code whose correctness matters most, the fraud scoring and the web app's formatting,
+# when that code or its tests change, and weekly.
+
+on:
+  pull_request:
+    paths:
+      - services/fraud-service/src/**
+      - services/fraud-service/tests/**
+      - apps/web-app/src/**
+      - apps/web-app/stryker.config.json
+      - .github/workflows/mutation.yml
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24"
+  PNPM_VERSION: "10.28.0"
+
+jobs:
+  fraud:
+    name: Mutation (fraud-service, cargo-mutants)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: services/fraud-service
+    env:
+      # Share of viable mutants the tests must catch.
+      MIN_SCORE: "95"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Mutate the scoring and feature code
+        # In place: the build reads the shared .proto from contracts/, outside the crate.
+        run: cargo mutants --in-place --file src/features.rs --file src/lib.rs --timeout 120 || true
+      - name: Enough mutants caught
+        run: |
+          python3 - <<'PY'
+          import json, os
+          o = json.load(open("mutants.out/outcomes.json"))
+          caught, missed, timeout = o["caught"], o["missed"], o["timeout"]
+          viable = caught + missed + timeout
+          score = 100 * (caught + timeout) / viable if viable else 100
+          print(f"caught {caught}, missed {missed}, timed out {timeout}: score {score:.1f}%")
+          if o.get("missed"):
+              print(open("mutants.out/missed.txt").read())
+          raise SystemExit(0 if score >= float(os.environ["MIN_SCORE"]) else 1)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutants-fraud-service
+          path: services/fraud-service/mutants.out/
+          retention-days: 14
+
+  web:
+    name: Mutation (web-app, Stryker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web-app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: apps/web-app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Mutate the formatting and activity logic (breaks below 90%)
+        run: pnpm exec stryker run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutants-web-app
+          path: apps/web-app/reports/mutation/
+          retention-days: 14
