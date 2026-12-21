@@ -43,6 +43,42 @@ Go fuzz tests run their seeds in `go test`; to search further, run for example
 kept under `testdata/fuzz` and replayed on every run. The ledger's cases come from a fixed seed
 without shrinking, because jqwik does not yet support JUnit 6.
 
+## Mutation tests
+
+A mutation test changes the code on purpose (a `>` becomes `>=`, a constant changes, a branch
+goes) and runs the tests again; a change that no test notices is a gap.
+[`mutation.yml`](../.github/workflows/mutation.yml) runs weekly and on every pull request that
+touches the mutated code.
+
+| Code | Tool | Score when added | Gate |
+| --- | --- | --- | --- |
+| fraud-service scoring and features (`src/lib.rs`, `src/features.rs`) | cargo-mutants | 105 viable mutants, all caught | 95% |
+| web-app formatting and activity logic | Stryker | 44 mutants, all killed | 90% |
+
+Writing them found two gaps, both now covered: no test checked that only an approved transfer
+makes a payee known to the fraud history, and no test checked the KYC labels for documents
+awaited and in review. The JVM services are not mutation-tested: PIT's JUnit plugin does not
+support JUnit 6 yet.
+
+## Consumer-driven contract tests
+
+Each consumer of events writes down what it needs in
+[`contracts/consumers`](../contracts/consumers): the event types it reads and the fields, with
+their types, that it uses. Both sides are checked against those files:
+
+- **Consumer:** the consumer's own tests run every example in its contract through its real parser
+  ([`contract_test.go`](../services/notification-service/internal/notify/contract_test.go),
+  [`test_contract.py`](../services/insights-service/tests/test_contract.py)).
+- **Producer:** after the end-to-end journeys, every event that customer, ledger and payment
+  services published is checked against every consumer's needs
+  ([`verify-contracts.py`](../scripts/verify-contracts.py)). A producer that renames or drops a
+  field a consumer reads fails the build, even if its own tests pass. Event types the journeys do
+  not reach (a rejected KYC, a released hold) are reported as unverified.
+- **The contracts themselves:** the docs job checks that each example meets its own requirements.
+
+This follows the idea of Pact's message contracts without a broker: the contracts live next to
+the code, and the producer check runs on real events instead of on a simulation.
+
 ## Performance
 
 The k6 scripts in [`tests/perf`](../tests/perf) load the running stack; the SLOs, not the scripts,

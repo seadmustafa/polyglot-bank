@@ -1,7 +1,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { recentMonths } from './activity'
-import { formatIban, formatMoney } from './format'
+import { formatIban, formatMoney, kycLabel } from './format'
 
 /** Property-based tests (fast-check): invariants over generated inputs. */
 describe('formatting properties', () => {
@@ -53,5 +53,15 @@ describe('formatting properties', () => {
         }
       }),
     )
+  })
+})
+
+describe('KYC labels', () => {
+  it('names every status the customer service can return, and passes unknown ones through', () => {
+    expect(kycLabel('AWAITING_DOCUMENTS')).toBe('Awaiting documents')
+    expect(kycLabel('IN_REVIEW')).toBe('In review')
+    expect(kycLabel('APPROVED')).toBe('Verified')
+    expect(kycLabel('REJECTED')).toBe('Rejected')
+    expect(kycLabel('SOMETHING_NEW')).toBe('SOMETHING_NEW')
   })
 })
