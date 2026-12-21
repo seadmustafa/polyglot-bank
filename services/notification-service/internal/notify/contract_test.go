@@ -32,11 +32,12 @@ func TestHandlesEveryContractedExample(t *testing.T) {
 	h := handler(store)
 	// Examples run in file order, so TransferInitiated has been seen before its state changes,
 	// as Kafka's per-key ordering guarantees in production.
+	const customer = "6f1d2a4e-0b7c-4c1e-9a2b-3c4d5e6f7a8b"
 	const transfer = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 	for i, m := range contract.Messages {
 		key := transfer
 		if m.Topic == "customer.events" {
-			key = "6f1d2a4e-0b7c-4c1e-9a2b-3c4d5e6f7a8b"
+			key = customer
 		}
 		before := len(store.notifications)
 		err := h.Handle(context.Background(), msg(m.Topic, m.EventType, "contract-"+m.EventType, key, string(m.Example)))
