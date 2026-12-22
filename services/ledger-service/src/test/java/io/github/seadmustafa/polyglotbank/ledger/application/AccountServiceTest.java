@@ -62,6 +62,27 @@ class AccountServiceTest {
     public int countOpenByOwner(String owner) {
       return (int) rows.stream().filter(a -> a.ownerSubject().equals(owner) && a.status() != AccountStatus.CLOSED).count();
     }
+
+    @Override
+    public Optional<Account> lockByIdAndOwner(UUID id, String owner) {
+      return findByIdAndOwner(id, owner);
+    }
+
+    @Override
+    public List<Account> lockAll(UUID first, UUID second) {
+      throw new UnsupportedOperationException("not used by AccountService");
+    }
+
+    @Override
+    public Optional<UUID> findIdByIban(io.github.seadmustafa.polyglotbank.ledger.domain.Iban iban) {
+      throw new UnsupportedOperationException("not used by AccountService");
+    }
+
+    @Override
+    public io.github.seadmustafa.polyglotbank.ledger.domain.Money sentSince(
+        UUID accountId, Currency currency, Instant since) {
+      throw new UnsupportedOperationException("not used by AccountService");
+    }
   }
 
   static final class InMemoryIdempotency implements IdempotencyStore {

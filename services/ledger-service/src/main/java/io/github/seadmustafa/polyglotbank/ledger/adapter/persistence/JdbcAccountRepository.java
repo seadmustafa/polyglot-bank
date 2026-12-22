@@ -6,9 +6,11 @@ import io.github.seadmustafa.polyglotbank.ledger.domain.AccountStatus;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Balances;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Iban;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Currency;
 import java.util.List;
 import java.util.Optional;
@@ -88,7 +90,7 @@ class JdbcAccountRepository implements AccountRepository {
                    FROM reservations WHERE account_id = :id AND status = 'ACTIVE') AS held
                 """)
             .param("id", accountId)
-            .query((rs, row) -> new java.math.BigDecimal[] {rs.getBigDecimal("booked"), rs.getBigDecimal("held")})
+            .query((rs, row) -> new BigDecimal[] {rs.getBigDecimal("booked"), rs.getBigDecimal("held")})
             .single();
     Money booked = new Money(amounts[0], Currency.getInstance(currency));
     Money available = booked.minus(new Money(amounts[1], Currency.getInstance(currency)));
@@ -101,6 +103,57 @@ class JdbcAccountRepository implements AccountRepository {
         .param("owner", ownerSubject)
         .query(Integer.class)
         .single();
+  }
+
+  @Override
+  public Optional<Account> lockByIdAndOwner(UUID id, String ownerSubject) {
+    return jdbc.sql(
+            "SELECT " + COLUMNS + " FROM accounts WHERE id = :id AND owner_subject = :owner FOR UPDATE")
+        .param("id", id)
+        .param("owner", ownerSubject)
+        .query(JdbcAccountRepository::map)
+        .optional();
+  }
+
+  @Override
+  public List<Account> lockAll(UUID first, UUID second) {
+    return jdbc.sql(
+            "SELECT " + COLUMNS + " FROM accounts WHERE id IN (:first, :second) ORDER BY id FOR UPDATE")
+        .param("first", first)
+        .param("second", second)
+        .query(JdbcAccountRepository::map)
+        .list();
+  }
+
+  @Override
+  public Optional<UUID> findIdByIban(Iban iban) {
+    return jdbc.sql("SELECT id FROM accounts WHERE iban = :iban")
+        .param("iban", iban.value())
+        .query(UUID.class)
+        .optional();
+  }
+
+  @Override
+  public Money sentSince(UUID accountId, Currency currency, Instant since) {
+    BigDecimal amount =
+        jdbc.sql(
+                """
+                SELECT
+                  (SELECT COALESCE(SUM(p.amount), 0)
+                   FROM journal_postings p
+                   JOIN journal_transactions j ON j.id = p.journal_id
+                   WHERE p.account_id = :account AND p.direction = 'DEBIT'
+                     AND j.kind = 'TRANSFER' AND j.created_at >= :since)
+                  +
+                  (SELECT COALESCE(SUM(amount), 0)
+                   FROM reservations
+                   WHERE account_id = :account AND status = 'ACTIVE' AND created_at >= :since)
+                """)
+            .param("account", accountId)
+            .param("since", Timestamp.from(since))
+            .query(BigDecimal.class)
+            .single();
+    return new Money(amount, currency);
   }
 
   private static Account map(ResultSet rs, int row) throws SQLException {

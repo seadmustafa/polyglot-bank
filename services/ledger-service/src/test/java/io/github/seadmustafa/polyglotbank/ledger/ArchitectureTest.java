@@ -33,4 +33,15 @@ class ArchitectureTest {
           .dependOnClassesThat()
           .resideInAnyPackage("..application..", "..adapter..")
           .allowEmptyShould(true);
+
+  /** Use cases reach the database only through domain ports, never through SQL or adapters. */
+  @ArchTest
+  static final ArchRule applicationUsesPortsOnly =
+      noClasses()
+          .that()
+          .resideInAPackage("..application..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAnyPackage("..adapter..", "java.sql..", "org.springframework.jdbc..")
+          .allowEmptyShould(true);
 }
