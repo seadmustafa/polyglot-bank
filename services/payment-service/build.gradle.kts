@@ -9,6 +9,10 @@ plugins {
     alias(libs.plugins.spring.dependency.management)
 }
 
+// Tomcat 11.0.29 fixes CVE-2026-118028 (critical, RewriteValve). Drop this once the Spring Boot
+// release in gradle/libs.versions.toml ships 11.0.29 or later.
+extra["tomcat.version"] = "11.0.29"
+
 sourceSets {
     main {
         proto {
