@@ -1,6 +1,6 @@
 package io.github.seadmustafa.polyglotbank.payment.application;
 
-import io.github.seadmustafa.polyglotbank.payment.application.TransferService.InFlight;
+import io.github.seadmustafa.polyglotbank.payment.domain.InFlightTransfer;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,7 +51,7 @@ public class TransferRecovery {
   /** Resumes up to one batch of stale transfers; returns how many this worker claimed. */
   public int recoverStale() {
     int claimed = 0;
-    for (InFlight candidate : transfers.staleInFlight(staleAfter, batchSize)) {
+    for (InFlightTransfer candidate : transfers.staleInFlight(staleAfter, batchSize)) {
       if (!transfers.claim(candidate)) {
         continue; // another worker took it
       }
