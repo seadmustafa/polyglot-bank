@@ -2,6 +2,7 @@ package io.github.seadmustafa.polyglotbank.ledger.adapter.web;
 
 import io.github.seadmustafa.polyglotbank.ledger.application.ReservationService;
 import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
+import io.github.seadmustafa.polyglotbank.ledger.domain.Reservation;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -53,7 +54,7 @@ class ReservationController {
   }
 
   @PostMapping
-  ReservationService.Reservation reserve(@Valid @RequestBody ReserveRequest body) {
+  Reservation reserve(@Valid @RequestBody ReserveRequest body) {
     return reservations.reserve(
         body.ownerSubject(),
         body.transferId(),
@@ -62,13 +63,13 @@ class ReservationController {
   }
 
   @PostMapping("/{transferId}/commit")
-  ReservationService.Reservation commit(
+  Reservation commit(
       @PathVariable UUID transferId, @Valid @RequestBody CommitRequest body) {
     return reservations.commit(body.ownerSubject(), transferId, body.sourceAccountId(), body.destinationIban());
   }
 
   @PostMapping("/{transferId}/release")
-  ReservationService.Reservation release(
+  Reservation release(
       @PathVariable UUID transferId, @Valid @RequestBody ReleaseRequest body) {
     return reservations.release(body.ownerSubject(), transferId, body.sourceAccountId());
   }

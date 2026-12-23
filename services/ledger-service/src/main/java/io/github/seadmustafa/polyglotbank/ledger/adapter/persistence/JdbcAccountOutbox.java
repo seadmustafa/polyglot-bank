@@ -2,8 +2,10 @@ package io.github.seadmustafa.polyglotbank.ledger.adapter.persistence;
 
 import io.github.seadmustafa.polyglotbank.ledger.domain.AccountEvent;
 import io.github.seadmustafa.polyglotbank.ledger.domain.AccountOutbox;
+import io.github.seadmustafa.polyglotbank.ledger.domain.Money;
 import io.github.seadmustafa.polyglotbank.ledger.observability.TraceContextCarrier;
 import java.sql.Timestamp;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -53,6 +55,33 @@ class JdbcAccountOutbox implements AccountOutbox {
               "customerId", e.customerId(),
               "iban", e.iban(),
               "currency", e.currency());
+      case AccountEvent.FundsDeposited e ->
+          withAmount(Map.of("accountId", e.accountId()), e.amount());
+      case AccountEvent.FundsReserved e ->
+          withAmount(
+              Map.of("transferId", e.transferId(), "sourceAccountId", e.accountId()), e.amount());
+      case AccountEvent.ReservationCommitted e ->
+          withAmount(
+              Map.of(
+                  "transferId", e.transferId(),
+                  "sourceAccountId", e.accountId(),
+                  "destinationAccountId", e.destinationAccountId(),
+                  "journalEntryId", e.journalEntryId()),
+              e.amount());
+      case AccountEvent.ReservationReleased e ->
+          Map.of("transferId", e.transferId(), "sourceAccountId", e.accountId());
     };
+  }
+
+  /**
+   * Money as the flat {@code "amount"} and {@code "currency"} fields every ledger event uses: the
+   * amount as a plain decimal string such as "30.0000", never a JSON number, so no precision is
+   * lost on the way.
+   */
+  private static Map<String, Object> withAmount(Map<String, Object> fields, Money amount) {
+    Map<String, Object> payload = new LinkedHashMap<>(fields);
+    payload.put("amount", amount.amount().toPlainString());
+    payload.put("currency", amount.currency().getCurrencyCode());
+    return payload;
   }
 }
