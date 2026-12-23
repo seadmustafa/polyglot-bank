@@ -1,7 +1,11 @@
 package io.github.seadmustafa.polyglotbank.payment.adapter.ledger;
 
-import io.github.seadmustafa.polyglotbank.payment.adapter.security.ServiceTokenProvider;
 import io.github.seadmustafa.polyglotbank.payment.adapter.security.ServiceTokenProvider.ServiceTokenUnavailableException;
+import io.github.seadmustafa.polyglotbank.payment.adapter.security.ServiceTokenProvider;
+import io.github.seadmustafa.polyglotbank.payment.domain.HoldStatus;
+import io.github.seadmustafa.polyglotbank.payment.domain.Ledger;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerRejectedException;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -20,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
  * repeat one safely after a timeout or a restart.
  */
 @Component
-public class LedgerClient {
+public class LedgerClient implements Ledger {
 
   private final RestClient client;
   private final JsonMapper json;
@@ -36,7 +40,8 @@ public class LedgerClient {
     this.tokens = tokens;
   }
 
-  public Reservation reserve(Transfer transfer) {
+  @Override
+  public HoldStatus reserve(Transfer transfer) {
     return call(
         () ->
             client
@@ -54,7 +59,8 @@ public class LedgerClient {
                 .body(JsonNode.class));
   }
 
-  public Reservation commit(Transfer transfer) {
+  @Override
+  public HoldStatus commit(Transfer transfer) {
     return call(
         () ->
             client
@@ -68,7 +74,8 @@ public class LedgerClient {
                 .body(JsonNode.class));
   }
 
-  public Reservation release(Transfer transfer) {
+  @Override
+  public HoldStatus release(Transfer transfer) {
     return call(
         () ->
             client
@@ -80,14 +87,14 @@ public class LedgerClient {
                 .body(JsonNode.class));
   }
 
-  private Reservation call(Supplier<JsonNode> request) {
+  private HoldStatus call(Supplier<JsonNode> request) {
     for (int attempt = 1; attempt <= 3; attempt++) {
       try {
         JsonNode response = request.get();
         if (response == null || !response.hasNonNull("status")) {
           throw new LedgerUnavailableException("ledger returned an empty response");
         }
-        return new Reservation(response.get("status").asString());
+        return holdStatus(response.get("status").asString());
       } catch (ServiceTokenUnavailableException e) {
         throw new LedgerUnavailableException("no service token for the ledger", e);
       } catch (RestClientResponseException e) {
@@ -111,6 +118,14 @@ public class LedgerClient {
       }
     }
     throw new IllegalStateException("ledger retry loop ended unexpectedly");
+  }
+
+  private static HoldStatus holdStatus(String status) {
+    try {
+      return HoldStatus.valueOf(status);
+    } catch (IllegalArgumentException e) {
+      throw new IllegalStateException("ledger returned an unknown hold status: " + status, e);
+    }
   }
 
   private static boolean isTransient(int status) {
@@ -138,52 +153,10 @@ public class LedgerClient {
     }
   }
 
-  public record Reservation(String status) {}
-
   private record ReserveRequest(
       String ownerSubject, UUID transferId, UUID sourceAccountId, String amount, String currency) {}
 
   private record CommitRequest(String ownerSubject, UUID sourceAccountId, String destinationIban) {}
 
   private record ReleaseRequest(String ownerSubject, UUID sourceAccountId) {}
-
-  public static class LedgerCommandException extends RuntimeException {
-    private static final long serialVersionUID = 1L;
-
-    LedgerCommandException(String message, Throwable cause) {
-      super(message, cause);
-    }
-  }
-
-  public static final class LedgerUnavailableException extends LedgerCommandException {
-    private static final long serialVersionUID = 1L;
-
-    public LedgerUnavailableException(String message) {
-      super(message, null);
-    }
-
-    public LedgerUnavailableException(String message, Throwable cause) {
-      super(message, cause);
-    }
-  }
-
-  public static final class LedgerRejectedException extends LedgerCommandException {
-    private static final long serialVersionUID = 1L;
-    private final int status;
-    private final String code;
-
-    public LedgerRejectedException(int status, String code, Throwable cause) {
-      super("ledger rejected a transfer command", cause);
-      this.status = status;
-      this.code = code;
-    }
-
-    public int status() {
-      return status;
-    }
-
-    public String code() {
-      return code;
-    }
-  }
 }

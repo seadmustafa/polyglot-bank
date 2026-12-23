@@ -1,21 +1,21 @@
 package io.github.seadmustafa.polyglotbank.payment.application;
 
-import io.github.seadmustafa.polyglotbank.fraud.v1.Decision;
-import io.github.seadmustafa.polyglotbank.fraud.v1.ScoreTransferResponse;
-import io.github.seadmustafa.polyglotbank.payment.adapter.customer.CustomerClient;
-import io.github.seadmustafa.polyglotbank.payment.adapter.fraud.FraudScorerClient;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerCommandException;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerRejectedException;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerUnavailableException;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.Reservation;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferService.InvalidTransferTransitionException;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerDirectory;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerProfile;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudAssessment;
 import io.github.seadmustafa.polyglotbank.payment.domain.FraudReview;
-import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudScorer;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudScorerFailedException;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudScorerUnavailableException;
+import io.github.seadmustafa.polyglotbank.payment.domain.HoldStatus;
+import io.github.seadmustafa.polyglotbank.payment.domain.Ledger;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerCommandException;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerRejectedException;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.domain.Money;
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import io.github.seadmustafa.polyglotbank.payment.domain.TransferState;
-import io.grpc.Status;
-import io.grpc.StatusRuntimeException;
 import java.math.BigDecimal;
 import java.util.EnumSet;
 import java.util.List;
@@ -47,9 +47,9 @@ public class TransferOrchestrator {
           TransferState.HELD_FOR_REVIEW);
 
   private final TransferService transfers;
-  private final CustomerClient customers;
-  private final FraudScorerClient fraud;
-  private final LedgerClient ledger;
+  private final CustomerDirectory customers;
+  private final FraudScorer fraud;
+  private final Ledger ledger;
   private final BigDecimal fallbackMaxTry;
   private final BigDecimal fallbackMaxEur;
 
@@ -63,9 +63,9 @@ public class TransferOrchestrator {
 
   public TransferOrchestrator(
       TransferService transfers,
-      CustomerClient customers,
-      FraudScorerClient fraud,
-      LedgerClient ledger,
+      CustomerDirectory customers,
+      FraudScorer fraud,
+      Ledger ledger,
       @Value("${polyglot-bank.fraud.fallback-max-try:1000}") BigDecimal fallbackMaxTry,
       @Value("${polyglot-bank.fraud.fallback-max-eur:100}") BigDecimal fallbackMaxEur) {
     this.transfers = transfers;
@@ -92,8 +92,8 @@ public class TransferOrchestrator {
     if (replay.isPresent()) {
       return replay.get();
     }
-    var customer = customers.current(bearerToken);
-    if (!"APPROVED".equals(customer.kycStatus())) {
+    CustomerProfile customer = customers.current(bearerToken);
+    if (!customer.isKycApproved()) {
       throw new KycNotApprovedException();
     }
     Transfer transfer =
@@ -140,7 +140,7 @@ public class TransferOrchestrator {
             };
       }
       return transfer;
-    } catch (LedgerUnavailableException | StatusRuntimeException e) {
+    } catch (LedgerUnavailableException | FraudScorerFailedException e) {
       log.warn(
           "Transfer {} paused in {}: a dependency is unavailable; recovery will resume it",
           transfer.transferId(),
@@ -157,37 +157,34 @@ public class TransferOrchestrator {
   }
 
   private Transfer screen(Transfer transfer) {
-    final ScoreTransferResponse result;
+    final FraudAssessment result;
     try {
-      result = fraud.score(transfer, transfer.customerId());
-    } catch (StatusRuntimeException e) {
-      Status.Code code = e.getStatus().getCode();
-      if (code != Status.Code.DEADLINE_EXCEEDED && code != Status.Code.UNAVAILABLE) {
-        throw e;
-      }
+      result = fraud.score(transfer);
+    } catch (FraudScorerUnavailableException e) {
       return fallback(transfer);
     }
-
-    Decision decision = result.getDecision();
     Map<String, Object> detail =
-        Map.of("decision", decision.name(), "reasonCodes", result.getReasonCodesList());
-    return switch (decision) {
-      case DECISION_APPROVE ->
+        Map.of("decision", result.decision().name(), "reasonCodes", result.reasonCodes());
+    return switch (result.decision()) {
+      case APPROVE ->
           transfers.transition(
-              transfer.transferId(), TransferState.RESERVING, null, result.getScore(), false, detail);
-      case DECISION_REVIEW ->
+              transfer.transferId(), TransferState.RESERVING, null, result.score(), false, detail);
+      case REVIEW ->
           transfers.holdForReview(
               transfer.transferId(),
-              result.getScore(),
-              result.getReasonCodesList(),
-              result.getModelVersion(),
+              result.score(),
+              result.reasonCodes(),
+              result.modelVersion(),
               false,
               detail);
-      case DECISION_DECLINE ->
+      case DECLINE ->
           transfers.transition(
-              transfer.transferId(), TransferState.REJECTED, "FRAUD_DECLINED", result.getScore(), false, detail);
-      case DECISION_UNSPECIFIED, UNRECOGNIZED ->
-          throw new IllegalStateException("fraud scorer returned an unknown decision");
+              transfer.transferId(),
+              TransferState.REJECTED,
+              "FRAUD_DECLINED",
+              result.score(),
+              false,
+              detail);
     };
   }
 
@@ -204,8 +201,8 @@ public class TransferOrchestrator {
 
   private Transfer reserve(Transfer transfer) {
     try {
-      Reservation reservation = ledger.reserve(transfer);
-      if (!"ACTIVE".equals(reservation.status()) && !"COMMITTED".equals(reservation.status())) {
+      HoldStatus hold = ledger.reserve(transfer);
+      if (hold == HoldStatus.RELEASED) {
         return transfers.transition(
             transfer.transferId(), TransferState.FAILED, "INSUFFICIENT_FUNDS", null, false, Map.of());
       }
@@ -219,8 +216,7 @@ public class TransferOrchestrator {
 
   private Transfer settle(Transfer transfer) {
     try {
-      Reservation committed = ledger.commit(transfer);
-      if ("COMMITTED".equals(committed.status())) {
+      if (ledger.commit(transfer) == HoldStatus.COMMITTED) {
         return transfers.transition(
             transfer.transferId(), TransferState.COMPLETED, null, null, false, Map.of());
       }
@@ -237,12 +233,12 @@ public class TransferOrchestrator {
    * reports COMMITTED and the transfer completes instead: the ledger is the source of truth.
    */
   private Transfer compensate(Transfer transfer, String reason) {
-    Reservation reservation = ledger.release(transfer);
-    if ("COMMITTED".equals(reservation.status())) {
+    HoldStatus hold = ledger.release(transfer);
+    if (hold == HoldStatus.COMMITTED) {
       return transfers.transition(
           transfer.transferId(), TransferState.COMPLETED, null, null, false, Map.of());
     }
-    if ("RELEASED".equals(reservation.status())) {
+    if (hold == HoldStatus.RELEASED) {
       return transfers.transition(
           transfer.transferId(), TransferState.FAILED, reason, null, false, Map.of("compensated", true));
     }

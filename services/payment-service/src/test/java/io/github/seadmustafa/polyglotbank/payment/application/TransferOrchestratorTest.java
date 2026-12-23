@@ -4,12 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-
-import io.github.seadmustafa.polyglotbank.payment.adapter.customer.CustomerClient;
-import io.github.seadmustafa.polyglotbank.payment.adapter.fraud.FraudScorerClient;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient;
-import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerDirectory;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudScorer;
+import io.github.seadmustafa.polyglotbank.payment.domain.Ledger;
 import io.github.seadmustafa.polyglotbank.payment.domain.Money;
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import io.github.seadmustafa.polyglotbank.payment.domain.TransferState;
 import java.time.Instant;
 import java.util.Optional;
@@ -21,9 +20,9 @@ class TransferOrchestratorTest {
   @Test
   void idempotentReplayDoesNotRequireCustomerService() {
     TransferService transfers = mock(TransferService.class);
-    CustomerClient customers = mock(CustomerClient.class);
-    FraudScorerClient fraud = mock(FraudScorerClient.class);
-    LedgerClient ledger = mock(LedgerClient.class);
+    CustomerDirectory customers = mock(CustomerDirectory.class);
+    FraudScorer fraud = mock(FraudScorer.class);
+    Ledger ledger = mock(Ledger.class);
     TransferOrchestrator orchestrator =
         new TransferOrchestrator(
             transfers, customers, fraud, ledger, Money.of("1000", "TRY").amount(), Money.of("100", "EUR").amount());

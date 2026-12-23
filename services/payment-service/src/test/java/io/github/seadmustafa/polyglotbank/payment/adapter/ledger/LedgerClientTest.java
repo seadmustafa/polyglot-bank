@@ -14,12 +14,12 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withUnauthorizedRequest;
-
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerRejectedException;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.adapter.security.ServiceTokenProvider;
-import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
+import io.github.seadmustafa.polyglotbank.payment.domain.HoldStatus;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerRejectedException;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.domain.Money;
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import io.github.seadmustafa.polyglotbank.payment.domain.TransferState;
 import java.time.Instant;
 import java.util.UUID;
@@ -92,9 +92,9 @@ class LedgerClientTest {
         .andExpect(jsonPath("$.sourceAccountId").value(transfer.sourceAccountId().toString()))
         .andRespond(withSuccess(status("RELEASED"), MediaType.APPLICATION_JSON));
 
-    assertThat(ledger.reserve(transfer).status()).isEqualTo("ACTIVE");
-    assertThat(ledger.commit(transfer).status()).isEqualTo("COMMITTED");
-    assertThat(ledger.release(transfer).status()).isEqualTo("RELEASED");
+    assertThat(ledger.reserve(transfer)).isEqualTo(HoldStatus.ACTIVE);
+    assertThat(ledger.commit(transfer)).isEqualTo(HoldStatus.COMMITTED);
+    assertThat(ledger.release(transfer)).isEqualTo(HoldStatus.RELEASED);
     server.verify();
   }
 
@@ -106,7 +106,7 @@ class LedgerClientTest {
         .expect(requestTo(LEDGER + "/v1/ledger/reservations"))
         .andRespond(withSuccess(status("ACTIVE"), MediaType.APPLICATION_JSON));
 
-    assertThat(ledger.reserve(transfer).status()).isEqualTo("ACTIVE");
+    assertThat(ledger.reserve(transfer)).isEqualTo(HoldStatus.ACTIVE);
     verify(tokens).invalidate();
     server.verify();
   }

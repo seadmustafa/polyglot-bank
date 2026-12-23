@@ -1,7 +1,8 @@
 package io.github.seadmustafa.polyglotbank.payment.adapter.customer;
 
-import java.time.Instant;
-import java.util.UUID;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerDirectory;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerProfile;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerUnavailableException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
@@ -9,7 +10,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 @Component
-public class CustomerClient {
+public class CustomerClient implements CustomerDirectory {
 
   private final RestClient client;
 
@@ -17,6 +18,7 @@ public class CustomerClient {
     this.client = builder.baseUrl(baseUrl).build();
   }
 
+  @Override
   public CustomerProfile current(String bearerToken) {
     final CustomerProfile profile;
     try {
@@ -41,15 +43,4 @@ public class CustomerClient {
     }
     return profile;
   }
-
-  public static final class CustomerUnavailableException extends RuntimeException {
-    private static final long serialVersionUID = 1L;
-
-    public CustomerUnavailableException(Throwable cause) {
-      super("customer service is unavailable", cause);
-    }
-  }
-
-  public record CustomerProfile(
-      UUID customerId, String displayName, String email, String kycStatus, Instant createdAt) {}
 }

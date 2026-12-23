@@ -1,9 +1,10 @@
 package io.github.seadmustafa.polyglotbank.payment.adapter.web;
 
-import io.github.seadmustafa.polyglotbank.payment.adapter.customer.CustomerClient;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferOrchestrator;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferService;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerUnavailableException;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerRejectedException;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerUnavailableException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -35,17 +36,17 @@ class ProblemHandler {
     return problem(HttpStatus.FORBIDDEN, "Forbidden", "Complete identity verification before sending a transfer.");
   }
 
-  @ExceptionHandler(LedgerClient.LedgerUnavailableException.class)
+  @ExceptionHandler(LedgerUnavailableException.class)
   ProblemDetail ledgerUnavailable() {
     return problem(HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", "Try again shortly.");
   }
 
-  @ExceptionHandler(CustomerClient.CustomerUnavailableException.class)
+  @ExceptionHandler(CustomerUnavailableException.class)
   ProblemDetail customerUnavailable() {
     return problem(HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", "Try again shortly.");
   }
 
-  @ExceptionHandler(LedgerClient.LedgerRejectedException.class)
+  @ExceptionHandler(LedgerRejectedException.class)
   ProblemDetail ledgerRejected() {
     return problem(HttpStatus.CONFLICT, "Conflict", "The transfer could not be completed.");
   }
