@@ -99,6 +99,17 @@ class LedgerClientTest {
   }
 
   @Test
+  void anUnknownHoldStatusIsAnError() {
+    server
+        .expect(requestTo(LEDGER + "/v1/ledger/reservations"))
+        .andRespond(withSuccess(status("PENDING"), MediaType.APPLICATION_JSON));
+
+    assertThatThrownBy(() -> ledger.reserve(transfer))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("PENDING");
+  }
+
+  @Test
   void transientErrorsAreRetriedAndAnExpiredTokenIsDropped() {
     server.expect(requestTo(LEDGER + "/v1/ledger/reservations")).andRespond(withUnauthorizedRequest());
     server.expect(requestTo(LEDGER + "/v1/ledger/reservations")).andRespond(withServiceUnavailable());
