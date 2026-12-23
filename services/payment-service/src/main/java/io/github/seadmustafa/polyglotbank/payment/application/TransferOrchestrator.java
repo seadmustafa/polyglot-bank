@@ -10,8 +10,8 @@ import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.Le
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.Reservation;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferService.InvalidTransferTransitionException;
-import io.github.seadmustafa.polyglotbank.payment.application.TransferService.Review;
-import io.github.seadmustafa.polyglotbank.payment.application.TransferService.Transfer;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudReview;
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import io.github.seadmustafa.polyglotbank.payment.domain.Money;
 import io.github.seadmustafa.polyglotbank.payment.domain.TransferState;
 import io.grpc.Status;
@@ -110,8 +110,8 @@ public class TransferOrchestrator {
   }
 
   /** Records an analyst's decision on a held transfer; an approval continues the saga. */
-  public Review decide(UUID transferId, boolean approve, String note, String analyst) {
-    Review review = transfers.decideReview(transferId, approve, note, analyst);
+  public FraudReview decide(UUID transferId, boolean approve, String note, String analyst) {
+    FraudReview review = transfers.decideReview(transferId, approve, note, analyst);
     if (approve) {
       transfers.find(transferId).ifPresent(this::resume);
     }

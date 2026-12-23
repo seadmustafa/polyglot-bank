@@ -1,5 +1,6 @@
 package io.github.seadmustafa.polyglotbank.payment.adapter.web;
 
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudReview;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferOrchestrator;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferService;
@@ -55,7 +56,7 @@ class FraudReviewController {
       String decidedBy,
       Instant decidedAt) {
 
-    static FraudReviewResponse of(TransferService.Review review) {
+    static FraudReviewResponse of(FraudReview review) {
       return new FraudReviewResponse(
           review.transferId(),
           TransferController.MoneyResponse.of(review.amount()),

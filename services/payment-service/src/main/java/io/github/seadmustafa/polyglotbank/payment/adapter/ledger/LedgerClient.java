@@ -2,7 +2,7 @@ package io.github.seadmustafa.polyglotbank.payment.adapter.ledger;
 
 import io.github.seadmustafa.polyglotbank.payment.adapter.security.ServiceTokenProvider;
 import io.github.seadmustafa.polyglotbank.payment.adapter.security.ServiceTokenProvider.ServiceTokenUnavailableException;
-import io.github.seadmustafa.polyglotbank.payment.application.TransferService.Transfer;
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;

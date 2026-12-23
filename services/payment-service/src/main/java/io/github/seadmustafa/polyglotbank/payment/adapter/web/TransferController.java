@@ -1,5 +1,6 @@
 package io.github.seadmustafa.polyglotbank.payment.adapter.web;
 
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferOrchestrator;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferService;
@@ -75,7 +76,7 @@ class TransferController {
       Instant createdAt,
       Instant updatedAt) {
 
-    static TransferResponse of(TransferService.Transfer transfer) {
+    static TransferResponse of(Transfer transfer) {
       return new TransferResponse(
           transfer.transferId(),
           transfer.sourceAccountId(),
@@ -96,7 +97,7 @@ class TransferController {
       JwtAuthenticationToken auth,
       @RequestHeader("Idempotency-Key") @Pattern(regexp = "^[A-Za-z0-9_-]{16,64}$") String idempotencyKey,
       @Valid @RequestBody CreateTransferRequest body) {
-    TransferService.Transfer transfer =
+    Transfer transfer =
         orchestrator.submit(
             new TransferOrchestrator.Request(
                 auth.getName(),

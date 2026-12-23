@@ -24,7 +24,7 @@ import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.Le
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.Reservation;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferRecovery;
-import io.github.seadmustafa.polyglotbank.payment.application.TransferService.Transfer;
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import java.time.Instant;

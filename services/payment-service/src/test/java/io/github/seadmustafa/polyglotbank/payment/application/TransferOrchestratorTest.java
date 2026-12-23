@@ -8,7 +8,7 @@ import static org.mockito.Mockito.when;
 import io.github.seadmustafa.polyglotbank.payment.adapter.customer.CustomerClient;
 import io.github.seadmustafa.polyglotbank.payment.adapter.fraud.FraudScorerClient;
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient;
-import io.github.seadmustafa.polyglotbank.payment.application.TransferService.Transfer;
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import io.github.seadmustafa.polyglotbank.payment.domain.Money;
 import io.github.seadmustafa.polyglotbank.payment.domain.TransferState;
 import java.time.Instant;

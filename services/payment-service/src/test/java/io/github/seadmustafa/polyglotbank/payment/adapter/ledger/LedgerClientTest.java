@@ -18,7 +18,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerRejectedException;
 import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.adapter.security.ServiceTokenProvider;
-import io.github.seadmustafa.polyglotbank.payment.application.TransferService.Transfer;
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import io.github.seadmustafa.polyglotbank.payment.domain.Money;
 import io.github.seadmustafa.polyglotbank.payment.domain.TransferState;
 import java.time.Instant;

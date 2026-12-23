@@ -4,7 +4,7 @@ import io.github.seadmustafa.polyglotbank.fraud.v1.FraudServiceGrpc;
 import io.github.seadmustafa.polyglotbank.fraud.v1.Money;
 import io.github.seadmustafa.polyglotbank.fraud.v1.ScoreTransferRequest;
 import io.github.seadmustafa.polyglotbank.fraud.v1.ScoreTransferResponse;
-import io.github.seadmustafa.polyglotbank.payment.application.TransferService.Transfer;
+import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
