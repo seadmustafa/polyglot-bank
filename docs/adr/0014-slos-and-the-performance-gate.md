@@ -39,8 +39,10 @@ thresholds, unconnected to alerting, tends to drift from what operations actuall
   Prometheus after the run. `scripts/check-traces.sh` then checks that the load left complete
   traces.
 - **Three profiles.** `ci` runs on every pull request in a few minutes on a shared runner. `full`
-  runs nightly: 50 transfers and 150 reads a second for 15 minutes, 10,000 sessions, 2,000 fraud
-  scores a second. `smoke` proves a script works.
+  runs nightly: 50 transfers and 150 reads a second for 15 minutes, 10,000 sessions, 1,000 fraud
+  scores a second. `smoke` proves a script works. The fraud rate was 2,000 until December 2026;
+  on the shared runner its slowest 0.1% ranged from 26 to 167 ms across nights, on unchanged code
+  too, so the nightly run was always red and could not show a real slowdown.
 - **Chaos on a schedule.** The nightly run repeats the Phase 3 chaos journeys (a ledger outage in
   the middle of a transfer, and a Kafka outage) under background transfer load, and then proves the
   ledger still reconciles and no message waits in a dead letter queue.

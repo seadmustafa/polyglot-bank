@@ -5,7 +5,7 @@ name: Performance
 # Pull requests and main run the "ci" profile: a few minutes of load sized for a shared runner,
 # with k6 thresholds set at the SLOs, then the SLO recording rules and a cross-service trace are
 # checked against what the stack itself measured. Every night the "full" profile runs (10,000
-# gateway sessions, 2,000 fraud scores a second), followed by the chaos journeys under load and a
+# gateway sessions, 1,000 fraud scores a second), followed by the chaos journeys under load and a
 # reconciliation of the read side against the ledger.
 on:
   push:

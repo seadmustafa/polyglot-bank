@@ -31,7 +31,9 @@ export const options = {
   scenarios: {
     score: {
       executor: 'constant-arrival-rate',
-      rate: byProfile({ smoke: 20, ci: 500, full: 2000 }),
+      // 2,000 a second measured the shared CI runner rather than the service: p99.9 ranged from
+      // 26 to 167 ms across nights, on unchanged code too (ADR 0014).
+      rate: byProfile({ smoke: 20, ci: 500, full: 1000 }),
       timeUnit: '1s',
       duration: byProfile({ smoke: '10s', ci: '2m', full: '10m' }),
       preAllocatedVUs: byProfile({ smoke: 5, ci: 50, full: 200 }),
