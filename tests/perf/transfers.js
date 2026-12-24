@@ -22,10 +22,13 @@ const TRANSFER_RATE = byProfile({ smoke: 1, ci: 10, full: 50 })
 const READ_RATE = byProfile({ smoke: 2, ci: 30, full: 150 })
 const CUSTOMERS = byProfile({ smoke: 3, ci: 40, full: 200 })
 const DURATION = byProfile({ smoke: '20s', ci: '3m', full: '15m' })
-// Transfers before the measured window, at the same rate: the first ones are the first calls
-// through payment, fraud (gRPC) and the ledger's reservations, so they pay for JIT compilation
-// and cold connection pools. SLOs are about the steady state; the warm-up is not judged.
-const WARMUP = byProfile({ smoke: '5s', ci: '30s', full: '1m' })
+// Transfers before the measured window: the first ones are the first calls through payment, fraud
+// (gRPC) and the ledger's reservations, so they pay for JIT compilation and cold connection pools.
+// SLOs are about the steady state, so k6 does not judge the warm-up. scripts/check-slos.sh does
+// count it, as Prometheus cannot tell the scenarios apart, so the full profile climbs to its rate
+// instead of putting 50 transfers a second on a cold system.
+const WARMUP = byProfile({ smoke: '5s', ci: '30s', full: '3m' })
+const WARMUP_START_RATE = byProfile({ smoke: 1, ci: 10, full: 5 })
 
 const outcomes = new Counter('transfer_outcomes')
 
@@ -33,11 +36,11 @@ export const options = {
   setupTimeout: '20m',
   scenarios: {
     warmup: {
-      executor: 'constant-arrival-rate',
+      executor: 'ramping-arrival-rate',
       exec: 'transfer',
-      rate: TRANSFER_RATE,
+      startRate: WARMUP_START_RATE,
       timeUnit: '1s',
-      duration: WARMUP,
+      stages: [{ target: TRANSFER_RATE, duration: WARMUP }],
       preAllocatedVUs: TRANSFER_RATE * 2,
       maxVUs: TRANSFER_RATE * 10,
     },
