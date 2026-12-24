@@ -3,7 +3,6 @@ package io.github.seadmustafa.polyglotbank.payment.adapter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,22 +11,21 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
-import io.github.seadmustafa.polyglotbank.fraud.v1.Decision;
-import io.github.seadmustafa.polyglotbank.fraud.v1.ScoreTransferResponse;
-import io.github.seadmustafa.polyglotbank.payment.adapter.customer.CustomerClient;
-import io.github.seadmustafa.polyglotbank.payment.adapter.customer.CustomerClient.CustomerUnavailableException;
-import io.github.seadmustafa.polyglotbank.payment.adapter.customer.CustomerClient.CustomerProfile;
-import io.github.seadmustafa.polyglotbank.payment.adapter.fraud.FraudScorerClient;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerRejectedException;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.LedgerUnavailableException;
-import io.github.seadmustafa.polyglotbank.payment.adapter.ledger.LedgerClient.Reservation;
 import io.github.seadmustafa.polyglotbank.payment.application.TransferRecovery;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerDirectory;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerProfile;
+import io.github.seadmustafa.polyglotbank.payment.domain.CustomerUnavailableException;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudAssessment;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudDecision;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudScorer;
+import io.github.seadmustafa.polyglotbank.payment.domain.FraudScorerUnavailableException;
+import io.github.seadmustafa.polyglotbank.payment.domain.HoldStatus;
+import io.github.seadmustafa.polyglotbank.payment.domain.Ledger;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerRejectedException;
+import io.github.seadmustafa.polyglotbank.payment.domain.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
-import io.grpc.Status;
-import io.grpc.StatusRuntimeException;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,9 +51,9 @@ class TransferApiIntegrationTest {
   @Container @ServiceConnection
   static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18-alpine");
 
-  @MockitoBean CustomerClient customers;
-  @MockitoBean FraudScorerClient fraud;
-  @MockitoBean LedgerClient ledger;
+  @MockitoBean CustomerDirectory customers;
+  @MockitoBean FraudScorer fraud;
+  @MockitoBean Ledger ledger;
 
   @Autowired MockMvc mvc;
   @Autowired JsonMapper json;
@@ -70,14 +68,11 @@ class TransferApiIntegrationTest {
     String body = transferBody(UUID.randomUUID().toString(), "125.50");
     when(customers.current(anyString()))
         .thenReturn(new CustomerProfile(customerId, "Test Customer", "test@example.invalid", "APPROVED", Instant.now()));
-    when(fraud.score(any(Transfer.class), eq(customerId)))
+    when(fraud.score(any(Transfer.class)))
         .thenReturn(
-            ScoreTransferResponse.newBuilder()
-                .setDecision(Decision.DECISION_APPROVE)
-                .setScore(0.1)
-                .build());
-    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
-    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+            new FraudAssessment(FraudDecision.APPROVE, 0.1, List.of(), ""));
+    when(ledger.reserve(any(Transfer.class))).thenReturn(HoldStatus.ACTIVE);
+    when(ledger.commit(any(Transfer.class))).thenReturn(HoldStatus.COMMITTED);
 
     MvcResult first =
         mvc.perform(
@@ -104,7 +99,7 @@ class TransferApiIntegrationTest {
     assertThat(replay.getResponse().getHeader("Idempotent-Replayed")).isEqualTo("true");
     assertThat(replay.getResponse().getContentAsString()).isEqualTo(first.getResponse().getContentAsString());
     verify(customers, times(1)).current(anyString());
-    verify(fraud, times(1)).score(any(Transfer.class), eq(customerId));
+    verify(fraud, times(1)).score(any(Transfer.class));
     verify(ledger, times(1)).reserve(any(Transfer.class));
     verify(ledger, times(1)).commit(any(Transfer.class));
 
@@ -136,14 +131,11 @@ class TransferApiIntegrationTest {
     String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
     when(customers.current(anyString()))
         .thenReturn(new CustomerProfile(customerId, "Test Customer", "test@example.invalid", "APPROVED", Instant.now()));
-    when(fraud.score(any(Transfer.class), eq(customerId)))
+    when(fraud.score(any(Transfer.class)))
         .thenReturn(
-            ScoreTransferResponse.newBuilder()
-                .setDecision(Decision.DECISION_APPROVE)
-                .setScore(0.1)
-                .build());
-    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
-    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+            new FraudAssessment(FraudDecision.APPROVE, 0.1, List.of(), ""));
+    when(ledger.reserve(any(Transfer.class))).thenReturn(HoldStatus.ACTIVE);
+    when(ledger.commit(any(Transfer.class))).thenReturn(HoldStatus.COMMITTED);
 
     MvcResult created =
         mvc.perform(
@@ -177,16 +169,13 @@ class TransferApiIntegrationTest {
     String subject = "transfer-failure-" + UUID.randomUUID();
     when(customers.current(anyString()))
         .thenReturn(new CustomerProfile(customerId, "Test Customer", "test@example.invalid", "APPROVED", Instant.now()));
-    when(fraud.score(any(Transfer.class), eq(customerId)))
+    when(fraud.score(any(Transfer.class)))
         .thenReturn(
-            ScoreTransferResponse.newBuilder()
-                .setDecision(Decision.DECISION_APPROVE)
-                .setScore(0.1)
-                .build());
-    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
+            new FraudAssessment(FraudDecision.APPROVE, 0.1, List.of(), ""));
+    when(ledger.reserve(any(Transfer.class))).thenReturn(HoldStatus.ACTIVE);
     when(ledger.commit(any(Transfer.class)))
         .thenThrow(new LedgerRejectedException(404, "DESTINATION_UNAVAILABLE", null));
-    when(ledger.release(any(Transfer.class))).thenReturn(new Reservation("RELEASED"));
+    when(ledger.release(any(Transfer.class))).thenReturn(HoldStatus.RELEASED);
 
     MvcResult result =
         mvc.perform(
@@ -211,10 +200,10 @@ class TransferApiIntegrationTest {
     String subject = "fraud-fallback-" + UUID.randomUUID();
     when(customers.current(anyString()))
         .thenReturn(new CustomerProfile(customerId, "Test Customer", "test@example.invalid", "APPROVED", Instant.now()));
-    when(fraud.score(any(Transfer.class), eq(customerId)))
-        .thenThrow(new StatusRuntimeException(Status.UNAVAILABLE));
-    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
-    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+    when(fraud.score(any(Transfer.class)))
+        .thenThrow(new FraudScorerUnavailableException(null));
+    when(ledger.reserve(any(Transfer.class))).thenReturn(HoldStatus.ACTIVE);
+    when(ledger.commit(any(Transfer.class))).thenReturn(HoldStatus.COMMITTED);
 
     MvcResult small =
         mvc.perform(
@@ -297,8 +286,8 @@ class TransferApiIntegrationTest {
 
     // The ledger is back and the transfer has not moved for a while.
     org.mockito.Mockito.reset(ledger);
-    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
-    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+    when(ledger.reserve(any(Transfer.class))).thenReturn(HoldStatus.ACTIVE);
+    when(ledger.commit(any(Transfer.class))).thenReturn(HoldStatus.COMMITTED);
     jdbc.sql("UPDATE transfers SET updated_at = updated_at - INTERVAL '5 minutes' WHERE id = :id")
         .param("id", transferId)
         .update();
@@ -314,16 +303,11 @@ class TransferApiIntegrationTest {
     UUID customerId = UUID.randomUUID();
     String subject = "review-" + UUID.randomUUID();
     approvedCustomer(customerId);
-    when(fraud.score(any(Transfer.class), eq(customerId)))
+    when(fraud.score(any(Transfer.class)))
         .thenReturn(
-            ScoreTransferResponse.newBuilder()
-                .setDecision(Decision.DECISION_REVIEW)
-                .setScore(0.72)
-                .addReasonCodes("NEW_PAYEE_HIGH_AMOUNT")
-                .setModelVersion("rules-1")
-                .build());
-    when(ledger.reserve(any(Transfer.class))).thenReturn(new Reservation("ACTIVE"));
-    when(ledger.commit(any(Transfer.class))).thenReturn(new Reservation("COMMITTED"));
+            new FraudAssessment(FraudDecision.REVIEW, 0.72, List.of("NEW_PAYEE_HIGH_AMOUNT"), "rules-1"));
+    when(ledger.reserve(any(Transfer.class))).thenReturn(HoldStatus.ACTIVE);
+    when(ledger.commit(any(Transfer.class))).thenReturn(HoldStatus.COMMITTED);
 
     UUID approved = heldTransfer(subject);
     UUID rejected = heldTransfer(subject);
@@ -396,9 +380,9 @@ class TransferApiIntegrationTest {
   }
 
   private void approvingScorer(UUID customerId) {
-    when(fraud.score(any(Transfer.class), eq(customerId)))
+    when(fraud.score(any(Transfer.class)))
         .thenReturn(
-            ScoreTransferResponse.newBuilder().setDecision(Decision.DECISION_APPROVE).setScore(0.1).build());
+            new FraudAssessment(FraudDecision.APPROVE, 0.1, List.of(), ""));
   }
 
   private String stateOf(UUID transferId) {
