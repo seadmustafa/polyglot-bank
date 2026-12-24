@@ -25,7 +25,7 @@ outbox, CQRS and hexagonal architecture fit together in code you can run, test a
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 > [!NOTE]
-> **Status:** Phases 1–5 of 6 are done. You can sign in, verify your identity, open accounts, add
+> **Status:** All six phases are done. You can sign in, verify your identity, open accounts, add
 > demo money and send transfers through the saga, with fraud scoring by rules and an ONNX model,
 > analyst review, crash recovery, notifications by e-mail and in the app, and account history and
 > monthly statements from a separate read side. Every transfer is one trace across six services,
@@ -33,7 +33,7 @@ outbox, CQRS and hexagonal architecture fit together in code you can run, test a
 > customer, and a Helm chart runs the bank on Kubernetes. Every service has its own documented page,
 > notifications are pushed over server-sent events, customer PII is encrypted with Vault, Kafka and
 > service-to-service traffic are encrypted and authenticated, and property-based, mutation and
-> consumer-driven contract tests guard the code. All six phases are done.
+> consumer-driven contract tests guard the code.
 
 ## Contents
 
@@ -84,9 +84,10 @@ repository builds a small bank end to end so those gaps can be shown, tested and
   tokens AES-256-GCM encrypted in Valkey
   ([`session.go`](services/edge-gateway/internal/session/session.go),
   [`auth.go`](services/edge-gateway/internal/auth/auth.go)).
-- **Hexagonal services, checked by tests.** Domain code has no framework imports, and ArchUnit fails
-  the build if that changes
-  ([ledger `ArchitectureTest`](services/ledger-service/src/test/java/io/github/seadmustafa/polyglotbank/ledger/ArchitectureTest.java)).
+- **Hexagonal services, checked by tests.** Domain code has no framework imports, and use cases
+  reach the database and other services only through ports: no SQL, adapter classes or gRPC types
+  in the application layer. ArchUnit fails the build if either changes
+  ([ledger](services/ledger-service/src/test/java/io/github/seadmustafa/polyglotbank/ledger/ArchitectureTest.java), [payment](services/payment-service/src/test/java/io/github/seadmustafa/polyglotbank/payment/ArchitectureTest.java)).
 - **A transfer saga that survives crashes.** Each step is saved before the next call; a recovery job
   resumes transfers that stopped moving, and ledger holds are idempotent per transfer
   ([`TransferOrchestrator`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/application/TransferOrchestrator.java),
@@ -175,7 +176,7 @@ One language per workload, each chosen for a property we intend to measure
 | --- | --- | --- | --- |
 | Backend for frontend / token handler | [`auth.go`](services/edge-gateway/internal/auth/auth.go), [`proxy.go`](services/edge-gateway/internal/proxy/proxy.go) | Keeps OAuth tokens out of JavaScript; one place for CSRF and rate limits | Done |
 | Encrypted server-side session | [`session.go`](services/edge-gateway/internal/session/session.go) | A dump of Valkey yields no usable session ids or tokens ([ADR 0008](docs/adr/0008-sessions-encrypted-in-valkey.md)) | Done |
-| Hexagonal (ports and adapters) | [customer `Ports.kt`](services/customer-service/src/main/kotlin/io/github/seadmustafa/polyglotbank/customer/domain/Ports.kt), [ledger `domain/`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain) | Business rules testable without Spring or a database | Done, enforced by ArchUnit |
+| Hexagonal (ports and adapters) | [customer `Ports.kt`](services/customer-service/src/main/kotlin/io/github/seadmustafa/polyglotbank/customer/domain/Ports.kt), [ledger `domain/`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain) | Business rules testable without Spring or a database; use cases see ports only, such as payment's [`TransferRepository`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/domain/TransferRepository.java), [`Ledger`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/domain/Ledger.java) and [`FraudScorer`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/domain/FraudScorer.java) | Done, enforced by ArchUnit |
 | Transactional outbox | [`JdbcCustomerEventOutbox.kt`](services/customer-service/src/main/kotlin/io/github/seadmustafa/polyglotbank/customer/adapter/persistence/JdbcCustomerEventOutbox.kt), [`JdbcAccountOutbox.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/adapter/persistence/JdbcAccountOutbox.java) | No dual write between database and Kafka ([ADR 0004](docs/adr/0004-outbox-relay-with-debezium.md)) | Done: Debezium relays customer, ledger and payment outboxes |
 | Idempotent API | [`JdbcIdempotencyStore.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/adapter/persistence/JdbcIdempotencyStore.java) | Client retries never open two accounts; a different body under the same key is rejected | Done |
 | Optimistic locking | [`JdbcCustomerRepository.kt`](services/customer-service/src/main/kotlin/io/github/seadmustafa/polyglotbank/customer/adapter/persistence/JdbcCustomerRepository.kt) | Concurrent KYC updates cannot overwrite each other | Done |
@@ -445,8 +446,11 @@ Deliberate trade-offs today, each a candidate for a later phase:
   OpenAPI contract but have no implementation; step-up MFA for large transfers, resolving a manual
   KYC review and an analyst screen are not built (analysts use the review API). Each service page
   under [docs/services](docs/services/README.md) lists what its service does not do.
-- **Load numbers come from a shared CI runner.** The objectives are reachable there; the nightly
-  full profile is the trend to watch, not a capacity figure for production hardware.
+- **Load numbers come from a shared CI runner.** The pull-request profile meets every objective
+  there. The nightly full profile does not: at 2,000 fraud scores a second, the slowest 0.1% of
+  scores take between 26 and 170 ms depending on the night, against the 25 ms objective, with the
+  same code. Treat the nightly numbers as a trend, not a capacity figure for production hardware;
+  a dedicated runner would make them reliable.
 
 <p align="right"><a href="#top">Back to top</a></p>
 
