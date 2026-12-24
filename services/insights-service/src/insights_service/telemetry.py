@@ -89,7 +89,7 @@ def setup(service: str, version: str, env: Mapping[str, str] | None = None) -> S
     trace.set_tracer_provider(tracer_provider)
     metrics.set_meter_provider(meter_provider)
     # Query text is recorded with its placeholders only; parameters never leave the process.
-    PsycopgInstrumentor().instrument(enable_commenter=False)  # type: ignore[no-untyped-call]
+    PsycopgInstrumentor().instrument(enable_commenter=False)
 
     def shutdown() -> None:
         tracer_provider.shutdown()
