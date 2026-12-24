@@ -1,0 +1,29 @@
+name: Accessibility barrier
+description: Something in the web app is hard or impossible to use with a keyboard, screen reader, zoom or other assistive technology.
+labels: [bug, accessibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us. See ACCESSIBILITY.md for what the web app aims for and its known limitations.
+  - type: input
+    id: where
+    attributes:
+      label: Page or control
+      placeholder: For example, the transfer form's amount field
+    validations:
+      required: true
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What happened
+      description: What you tried to do, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: technology
+    attributes:
+      label: Browser and assistive technology
+      placeholder: For example, Firefox 134 with NVDA 2025.1, or Safari with VoiceOver and 200% zoom
+    validations:
+      required: true

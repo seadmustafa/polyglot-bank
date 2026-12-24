@@ -3,9 +3,12 @@
 Thanks for helping. A few rules keep the codebase consistent across six languages. See also the
 [testing guide](docs/testing.md) and the [operations guide](docs/operations.md).
 
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Workflow
 
-1. Open an issue first for anything bigger than a small fix, so the design can be agreed.
+1. Open an issue first for anything bigger than a small fix, so the design can be agreed. The
+   issue forms ask for what reviewers need; the pull request template has the checklist below.
 2. Branch from `main`, keep pull requests focused, and write a clear description.
 3. Every pull request must pass CI: build, tests, coverage, SonarQube, and the security scans.
 4. Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`...).

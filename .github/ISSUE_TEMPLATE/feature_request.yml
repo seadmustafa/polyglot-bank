@@ -1,0 +1,40 @@
+name: Feature or improvement
+description: Suggest a feature, a pattern to demonstrate, or a better way to do something.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or goal
+      description: What you want to do or learn, and what is missing or hard today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How it could work. Name the services, contracts or patterns involved if you know them.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - edge-gateway (Go)
+        - customer-service (Kotlin)
+        - ledger-service (Java)
+        - payment-service (Java)
+        - fraud-service (Rust)
+        - notification-service (Go)
+        - insights-service (Python)
+        - web-app (TypeScript)
+        - Platform (Compose, Helm, Kafka, Keycloak, Vault, observability)
+        - CI and tooling
+        - Documentation
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and trade-offs
+      description: Other ways you considered, and what each costs. Larger changes may need an ADR (docs/adr).

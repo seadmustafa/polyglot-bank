@@ -1,0 +1,62 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Security problems go through the private advisory instead (see SECURITY.md).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      description: The part of the bank the bug is in. Pick all that apply.
+      multiple: true
+      options:
+        - edge-gateway (Go)
+        - customer-service (Kotlin)
+        - ledger-service (Java)
+        - payment-service (Java)
+        - fraud-service (Rust)
+        - notification-service (Go)
+        - insights-service (Python)
+        - web-app (TypeScript)
+        - Platform (Compose, Helm, Kafka, Keycloak, Vault, observability)
+        - CI and tooling
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands or clicks, starting from a clean checkout if you can.
+      placeholder: |
+        1. make up-all
+        2. Sign in as ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or trace
+      description: Relevant log lines, an error response, or a trace id from Grafana. Remove any secrets first.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Commit
+      description: The commit you ran (git rev-parse --short HEAD).
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Docker or Kubernetes version, and browser if the web app is involved.
