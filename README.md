@@ -601,7 +601,10 @@ Only technology used in the repository today. Planned additions are listed in th
 ## Contributing, security and license
 
 - **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md). Issues and pull requests are welcome.
+- **Code of conduct:** everyone taking part follows [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **Security:** please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+- **Accessibility:** the web app's target, known gaps and how to report a barrier are in
+  [ACCESSIBILITY.md](ACCESSIBILITY.md).
 - **License:** [MIT](LICENSE).
 - **Acknowledgements:** brand icons in the diagrams come from [Simple Icons](https://simpleicons.org)
   (CC0) and are vendored in [`docs/diagrams/icons`](docs/diagrams/icons). The diagrams are
