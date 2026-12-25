@@ -8,6 +8,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -101,6 +103,12 @@ class ProblemHandler {
   @ExceptionHandler(ReservationService.TransferConflictException.class)
   ProblemDetail reservationConflict() {
     return codedProblem(HttpStatus.CONFLICT, "Conflict", "The transfer command conflicts with an earlier command.", "TRANSFER_CONFLICT");
+  }
+
+  /** No database connection came free in time: the service is overloaded or the database is down. */
+  @ExceptionHandler({CannotCreateTransactionException.class, CannotGetJdbcConnectionException.class})
+  ProblemDetail databaseBusy() {
+    return problem(HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", "Try again shortly.");
   }
 
   private static ProblemDetail problem(HttpStatus status, String title, String detail) {

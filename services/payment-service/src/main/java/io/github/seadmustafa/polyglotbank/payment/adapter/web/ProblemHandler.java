@@ -7,6 +7,8 @@ import io.github.seadmustafa.polyglotbank.payment.domain.LedgerRejectedException
 import io.github.seadmustafa.polyglotbank.payment.domain.LedgerUnavailableException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -54,6 +56,12 @@ class ProblemHandler {
   @ExceptionHandler(IllegalArgumentException.class)
   ProblemDetail invalidRequest() {
     return problem(HttpStatus.BAD_REQUEST, "Bad Request", "The transfer request is invalid.");
+  }
+
+  /** No database connection came free in time: the service is overloaded or the database is down. */
+  @ExceptionHandler({CannotCreateTransactionException.class, CannotGetJdbcConnectionException.class})
+  ProblemDetail databaseBusy() {
+    return problem(HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", "Try again shortly.");
   }
 
   private static ProblemDetail problem(HttpStatus status, String title, String detail) {

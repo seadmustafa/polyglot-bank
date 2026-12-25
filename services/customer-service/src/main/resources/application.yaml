@@ -10,6 +10,9 @@ spring:
     password: ${DB_PASSWORD:}
     hikari:
       maximum-pool-size: 10
+      # Callers give up within 10 s, so a request that cannot get a connection must fail before
+      # that (503) instead of queueing for Hikari's default 30 s and doing work nobody awaits.
+      connection-timeout: 2000
   flyway:
     locations: classpath:db/migration
   mvc:
