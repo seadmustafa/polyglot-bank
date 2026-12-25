@@ -93,7 +93,11 @@ jobs:
       - name: Fraud scoring at the fraud-latency SLO
         run: ./scripts/k6.sh fraud.js
       - name: Transfers and reads at the API SLOs
-        run: ./scripts/k6.sh transfers.js
+        # The host's memory and load go to this log, so they survive if the runner is lost.
+        run: |
+          ./scripts/watch-host.sh &
+          trap "kill $!" EXIT
+          ./scripts/k6.sh transfers.js
       - name: Gateway sessions (10,000 on the nightly run)
         run: ./scripts/k6.sh sessions.js
       - name: Every SLO kept its error budget, as the stack measured it

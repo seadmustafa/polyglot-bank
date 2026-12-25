@@ -252,6 +252,8 @@ services:
   keycloak:
     <<: *restart
     image: quay.io/keycloak/keycloak:26.8
+    # The image sizes its heap as a share of the container's memory, so give it a bound.
+    mem_limit: 2g
     command: ["start-dev", "--import-realm"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -371,6 +373,9 @@ services:
   customer-service:
     <<: *app
     build: { context: ../.., dockerfile: services/customer-service/Dockerfile }
+    # The JVM sizes its heap as 75% of this. Without a limit that is 75% of the whole machine,
+    # for each JVM service at once.
+    mem_limit: 1g
     depends_on:
       postgres: { condition: service_healthy }
       # The PII key and this service's AppRole must exist before it reads or writes a customer.
@@ -391,6 +396,7 @@ services:
   payment-service:
     <<: *app
     build: { context: ../.., dockerfile: services/payment-service/Dockerfile }
+    mem_limit: 1g # see customer-service
     depends_on:
       postgres: { condition: service_healthy }
       fraud-service: { condition: service_started }
@@ -414,6 +420,7 @@ services:
   ledger-service:
     <<: *app
     build: { context: ../.., dockerfile: services/ledger-service/Dockerfile }
+    mem_limit: 1g # see customer-service
     depends_on:
       postgres: { condition: service_healthy }
     environment:
