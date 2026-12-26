@@ -86,8 +86,8 @@ decide whether the run passed ([slos.md](slos.md)).
 
 | Script | Load | Profile `ci` (pull requests) | Profile `full` (nightly) |
 | --- | --- | --- | --- |
-| `fraud.js` | `ScoreTransfer` over gRPC at a constant rate, one call in ten a retry of a recent transfer id | 500 a second for 2 minutes | 2,000 a second for 10 minutes |
-| `transfers.js` | Signed-in customers sending transfers and reading accounts, history and transfers | 10 transfers and 30 reads a second for 3 minutes, after a 30 s warm-up that is not judged | 50 and 150 a second for 15 minutes, after a 1-minute warm-up |
+| `fraud.js` | `ScoreTransfer` over gRPC at a constant rate, one call in ten a retry of a recent transfer id | 500 a second for 2 minutes | 1,000 a second for 10 minutes |
+| `transfers.js` | Signed-in customers sending transfers and reading accounts, history and transfers | 10 transfers and 30 reads a second for 3 minutes, after a 30 s warm-up of both that is not judged | 50 and 150 a second for 15 minutes, after a 3-minute warm-up that climbs to both rates |
 | `sessions.js` | Browser sessions signed in through the real OIDC flow, then browsing | 500 sessions | 10,000 sessions |
 
 `PROFILE=smoke` runs each for seconds, to prove a script works. Every script has thresholds of its

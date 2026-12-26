@@ -7,6 +7,8 @@ import io.github.seadmustafa.polyglotbank.customer.domain.KycAlreadySubmittedExc
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ProblemDetail
+import org.springframework.jdbc.CannotGetJdbcConnectionException
+import org.springframework.transaction.CannotCreateTransactionException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 
@@ -23,6 +25,13 @@ class ProblemHandler {
             title = "Service Unavailable"
         }
     }
+
+    /** No database connection came free in time: the service is overloaded or the database is down. */
+    @ExceptionHandler(CannotCreateTransactionException::class, CannotGetJdbcConnectionException::class)
+    fun databaseBusy(): ProblemDetail =
+        ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, "Try again shortly.").apply {
+            title = "Service Unavailable"
+        }
 
     @ExceptionHandler(KycAlreadySubmittedException::class)
     fun kycAlreadySubmitted(): ProblemDetail =

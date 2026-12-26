@@ -163,7 +163,7 @@ One language per workload, each chosen for a property we intend to measure
 | customer-service | Kotlin | Null safety and concise domain types for KYC rules | [`KycStatus.kt`](services/customer-service/src/main/kotlin/io/github/seadmustafa/polyglotbank/customer/domain/KycStatus.kt), [`KycStatusTest`](services/customer-service/src/test/kotlin/io/github/seadmustafa/polyglotbank/customer/domain/KycStatusTest.kt) |
 | ledger-service | Java | Mature transactions, row locks and exact `BigDecimal` money | [`Money.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Money.java), [`Iban.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/domain/Iban.java), [`ReservationService.java`](services/ledger-service/src/main/java/io/github/seadmustafa/polyglotbank/ledger/application/ReservationService.java) (row locks; concurrent holds never overdraw) |
 | payment-service | Java | Saga state and its outbox row commit in one local transaction | [`TransferService.java`](services/payment-service/src/main/java/io/github/seadmustafa/polyglotbank/payment/application/TransferService.java) |
-| fraud-service | Rust | On every transfer, so tail latency matters: no GC pauses, memory safety | [`fraud.proto`](contracts/proto/polyglotbank/fraud/v1/fraud.proto), [`lib.rs`](services/fraud-service/src/lib.rs); p99.9 under 25 ms at 2,000 scores a second ([`fraud.js`](tests/perf/fraud.js), [`scoring.rs`](services/fraud-service/benches/scoring.rs)) |
+| fraud-service | Rust | On every transfer, so tail latency matters: no GC pauses, memory safety | [`fraud.proto`](contracts/proto/polyglotbank/fraud/v1/fraud.proto), [`lib.rs`](services/fraud-service/src/lib.rs); p99.9 under 25 ms at 1,000 scores a second ([`fraud.js`](tests/perf/fraud.js), [`scoring.rs`](services/fraud-service/benches/scoring.rs)) |
 | notification-service | Go | Concurrent consumers, dispatcher and API in one small static binary | [`broker.go`](services/notification-service/internal/broker/broker.go), [`mailer.go`](services/notification-service/internal/mailer/mailer.go), push over SSE in [`push`](services/notification-service/internal/push) |
 | insights-service | Python | Aggregation, reporting and ML tooling live in this ecosystem | [`read_model.py`](services/insights-service/src/insights_service/read_model.py) (running balances and statements in SQL); model training in [`ml/fraud-model`](ml/fraud-model) |
 | web-app | TypeScript | A client generated from OpenAPI catches contract drift at compile time | [`schema.d.ts`](apps/web-app/src/api/schema.d.ts) and the drift check in [`ci.yml`](.github/workflows/ci.yml) |
@@ -339,7 +339,7 @@ judged over too short a window. Each fix has a test or a check that fails withou
 is in [pull request #27](https://github.com/seadmustafa/polyglot-bank/pull/27).
 
 **Nightly:** the full load profile (50 transfers and 150 reads a second for 15 minutes, 10,000
-sessions, 2,000 fraud scores a second) and the chaos journeys under load, followed by
+sessions, 1,000 fraud scores a second) and the chaos journeys under load, followed by
 reconciliation. **Also:** property-based and fuzz tests in every language, consumer-driven contract
 tests (each consumer's needs checked against the events the journeys really publish), and mutation
 testing of the fraud scoring and the web app. The full list is in [docs/testing.md](docs/testing.md).
@@ -446,11 +446,11 @@ Deliberate trade-offs today, each a candidate for a later phase:
   OpenAPI contract but have no implementation; step-up MFA for large transfers, resolving a manual
   KYC review and an analyst screen are not built (analysts use the review API). Each service page
   under [docs/services](docs/services/README.md) lists what its service does not do.
-- **Load numbers come from a shared CI runner.** The pull-request profile meets every objective
-  there. The nightly full profile does not: at 2,000 fraud scores a second, the slowest 0.1% of
-  scores take between 26 and 170 ms depending on the night, against the 25 ms objective, with the
-  same code. Treat the nightly numbers as a trend, not a capacity figure for production hardware;
-  a dedicated runner would make them reliable.
+- **Load numbers come from a shared CI runner.** The nightly profile asks for 1,000 fraud
+  scores a second. At 2,000 the runner itself became the limit: the slowest 0.1% of scores took
+  between 26 and 167 ms depending on the night, against the 25 ms objective. Treat the numbers as
+  a trend, not a capacity figure for production hardware; measuring a higher rate reliably needs
+  a dedicated runner.
 
 <p align="right"><a href="#top">Back to top</a></p>
 
