@@ -338,7 +338,7 @@ before the active scan; the dead-letter gate could pass when Kafka was down; and
 judged over too short a window. Each fix has a test or a check that fails without it, and the list
 is in [pull request #27](https://github.com/seadmustafa/polyglot-bank/pull/27).
 
-**Nightly:** the full load profile (50 transfers and 150 reads a second for 15 minutes, 10,000
+**Nightly:** the full load profile (25 transfers and 75 reads a second for 15 minutes, 10,000
 sessions, 1,000 fraud scores a second) and the chaos journeys under load, followed by
 reconciliation. **Also:** property-based and fuzz tests in every language, consumer-driven contract
 tests (each consumer's needs checked against the events the journeys really publish), and mutation
@@ -448,9 +448,10 @@ Deliberate trade-offs today, each a candidate for a later phase:
   under [docs/services](docs/services/README.md) lists what its service does not do.
 - **Load numbers come from a shared CI runner.** The nightly profile asks for 1,000 fraud
   scores a second. At 2,000 the runner itself became the limit: the slowest 0.1% of scores took
-  between 26 and 167 ms depending on the night, against the 25 ms objective. Treat the numbers as
-  a trend, not a capacity figure for production hardware; measuring a higher rate reliably needs
-  a dedicated runner.
+  between 26 and 167 ms depending on the night, against the 25 ms objective. Transfers
+  are set to 25 a second for the same reason: at 50, most nightly runs missed their objectives.
+  Treat the numbers as a trend, not a capacity figure for production hardware; measuring a higher
+  rate reliably needs a dedicated runner.
 
 <p align="right"><a href="#top">Back to top</a></p>
 
