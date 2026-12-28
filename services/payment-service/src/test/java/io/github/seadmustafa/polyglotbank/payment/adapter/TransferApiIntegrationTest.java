@@ -1,6 +1,8 @@
 package io.github.seadmustafa.polyglotbank.payment.adapter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.times;
@@ -24,6 +26,9 @@ import io.github.seadmustafa.polyglotbank.payment.domain.Ledger;
 import io.github.seadmustafa.polyglotbank.payment.domain.LedgerRejectedException;
 import io.github.seadmustafa.polyglotbank.payment.domain.LedgerUnavailableException;
 import io.github.seadmustafa.polyglotbank.payment.domain.Transfer;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -38,6 +43,8 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -59,6 +66,7 @@ class TransferApiIntegrationTest {
   @Autowired JsonMapper json;
   @Autowired JdbcClient jdbc;
   @Autowired TransferRecovery recovery;
+  @Autowired RestClient.Builder httpClients;
 
   @Test
   void transferReplayReturnsTheOriginalResultAndIsOwnerScoped() throws Exception {
@@ -383,6 +391,21 @@ class TransferApiIntegrationTest {
     when(fraud.score(any(Transfer.class)))
         .thenReturn(
             new FraudAssessment(FraudDecision.APPROVE, 0.1, List.of(), ""));
+  }
+
+  /** A dependency that accepts the connection and then hangs must not hold a request for ever. */
+  @Test
+  void callsToADependencyThatNeverAnswersTimeOut() throws Exception {
+    try (ServerSocket silent = new ServerSocket(0, 5, InetAddress.getLoopbackAddress())) {
+      RestClient client =
+          httpClients.baseUrl("http://127.0.0.1:" + silent.getLocalPort()).build();
+
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(8),
+          () ->
+              assertThatThrownBy(() -> client.get().uri("/").retrieve().toBodilessEntity())
+                  .isInstanceOf(ResourceAccessException.class));
+    }
   }
 
   private String stateOf(UUID transferId) {

@@ -13,6 +13,12 @@ spring:
       # Callers give up within 10 s, so a request that cannot get a connection must fail before
       # that (503) instead of queueing for Hikari's default 30 s and doing work nobody awaits.
       connection-timeout: 2000
+  http:
+    clients:
+      # Every call to ledger-service, customer-service and Keycloak. The ledger is tried up to three
+      # times, so these keep a transfer's answer inside the gateway's 10 s when it is down.
+      connect-timeout: 1s
+      read-timeout: 2s
   flyway:
     locations: classpath:db/migration
   mvc:
