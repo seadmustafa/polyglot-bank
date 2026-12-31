@@ -177,7 +177,7 @@ services:
       retries: 20
 
   schema-registry-init:
-    image: python:3.13-slim
+    image: python:3.15-slim
     depends_on:
       schema-registry: { condition: service_healthy }
     environment:
@@ -285,7 +285,7 @@ services:
 
   vault:
     <<: *restart
-    image: hashicorp/vault:2.2.2
+    image: hashicorp/vault:2.2.3
     # A real server with file storage, not -dev: the PII key must survive a restart, or every
     # encrypted customer becomes unreadable. server.sh initialises and unseals it (ADR 18).
     user: vault
@@ -306,7 +306,7 @@ services:
       retries: 30
 
   vault-init:
-    image: hashicorp/vault:2.2.2
+    image: hashicorp/vault:2.2.3
     depends_on:
       vault: { condition: service_healthy }
     entrypoint: ["/bin/sh", "/scripts/init-transit.sh"]
@@ -323,7 +323,7 @@ services:
   otel-lgtm:
     <<: *restart
     # Grafana, Prometheus, Tempo, Loki and an OpenTelemetry collector in one development image.
-    image: grafana/otel-lgtm:0.43.0
+    image: grafana/otel-lgtm:0.44.0
     volumes:
       # SLO recording rules and burn-rate alerts, and the Polyglot Bank dashboards (docs/slos.md).
       - ../observability/prometheus.yaml:/otel-lgtm/prometheus.yaml:ro
