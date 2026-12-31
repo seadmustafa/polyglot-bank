@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-mutants@27.1.0
       - name: Mutate the scoring and feature code

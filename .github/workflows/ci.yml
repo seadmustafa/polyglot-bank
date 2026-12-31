@@ -56,7 +56,7 @@ jobs:
       - name: Test with race detector and coverage
         run: go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
       - name: Lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: latest
           working-directory: ${{ matrix.module }}
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt,llvm-tools-preview && rustup default stable
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-llvm-cov,cargo-deny
       - name: Format
@@ -215,7 +215,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-      - uses: gradle/actions/setup-gradle@5b381b84ae67cfd6bc638ca6a296a6683f72d9b1 # v6.5.0
+      - uses: gradle/actions/setup-gradle@1c69ac87f9c5ce976ebcc5b7c5d8e7e85dba8d46 # v6.5.0
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
       - name: Build, test and coverage
@@ -292,7 +292,7 @@ jobs:
           HELM_RENDER_OUT: helm-render
         run: ./scripts/check-helm.sh
       - name: Checkov on the rendered manifests
-        uses: bridgecrewio/checkov-action@172e92467db810283fc976574dcdd08a704bc432 # v12.3151.0
+        uses: bridgecrewio/checkov-action@13f0728da4f4b0f911cd01a766dd929ba15d6604 # v12.3153.0
         with:
           directory: helm-render
           framework: kubernetes
