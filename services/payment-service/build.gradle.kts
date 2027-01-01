@@ -1,6 +1,6 @@
 // gRPC and protobuf move together: generated code needs a protobuf runtime at least as new as protoc.
 val grpcVersion = "1.86.0"
-val protobufVersion = "4.37.0"
+val protobufVersion = "4.37.1"
 
 plugins {
     java
