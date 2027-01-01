@@ -19,7 +19,7 @@
     "generate:api": "openapi-typescript ../../contracts/openapi/public-api.v1.yaml -o src/api/schema.d.ts"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.108.7",
+    "@tanstack/react-query": "^5.108.9",
     "openapi-fetch": "^0.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
