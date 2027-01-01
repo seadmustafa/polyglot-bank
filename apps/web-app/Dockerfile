@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 FROM node:24-alpine AS build
 WORKDIR /app
-RUN corepack enable
+# Node 25 and later ship without corepack, which installs the pnpm version package.json names.
+RUN npm install --global corepack@0.37.0 && corepack enable
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY . .
